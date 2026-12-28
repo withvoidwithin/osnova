@@ -1,0 +1,61 @@
+# OSNOVA — Game Design IDE
+
+OSNOVA is a desktop integrated development environment for game design, specification and systems modeling. It is being developed to help designers connect game rules, data, interface layouts and assets in a single specification that developers and AI agents can use to implement the game. The editor uses Rust with a custom GPU-rendered interface.
+
+[GitHub](https://github.com/withvoidwithin/osnova) · [Portable releases](https://github.com/withvoidwithin/osnova/releases)
+
+## License
+
+OSNOVA is free software licensed under the [GNU General Public License, version 3 only](LICENSE) (SPDX: `GPL-3.0-only`). You may use, modify, and redistribute the editor, including commercially, without paying royalties. When distributing covered builds, follow the GPL requirements for notices, licensing and corresponding source. OSNOVA comes without warranty.
+
+Your own game designs and other original workspace content remain yours. Third-party components retain their respective licenses, including [Manrope under the SIL Open Font License 1.1](assets/fonts/OFL.txt). The full GPL is available in **Welcome → About → GNU GPL v3**.
+
+## Run the editor
+
+On Windows, install stable Rust (MSVC), Visual Studio C++ Build Tools and the Windows SDK. The desktop renderer requires an OpenGL driver. From the repository root run
+
+```powershell
+cargo run --release --locked
+```
+
+If rustup is installed without a PATH entry, run `& "$HOME\.cargo\bin\cargo.exe" run --release --locked`. The built application is `target/release/osnova.exe`. The portable build is a single executable. The full [Manrope license](assets/fonts/OFL.txt) is embedded and accessible through **Welcome → About → Third-party licenses**.
+
+Click the OSNOVA logo to open **Welcome**. Choose **New workspace**, **Open workspace**, or one of five recent workspaces. The last workspace reopens on startup when available. Click the close button on Welcome to resume the active workspace. News & updates shows the installed version’s release notes offline. Repository and release links open GitHub in your browser. Support development is reserved until a support URL is available.
+
+To create a workspace, enter a name, select two existing folders for design and assets, choose ECS or OOP and select **Create workspace**. **Open workspace** selects a `.osnova` file. You can also pass its path as the first command-line argument, for example `OSNOVA.exe "D:\Design\Northfall.osnova"`. This release does not read or migrate legacy osnova.json files.
+
+Click the OSNOVA logo and use the gear beside a recent workspace to open **Workspace Settings** to edit the display name, architecture and asset directories. The initial directory is called Game. Use **+ Add directory**, **Browse** and **Save** to map additional folders. **Clear** unmaps a local folder. **Remove** removes the shared directory entry without deleting files. After cloning, map folders on each computer. The display name can change without renaming the file.
+
+On Windows, run the executable from its permanent location and click **Associate .osnova files with this app** in Workspace Settings. Registration applies to the current user. Repeat after moving the executable. Windows may require selecting the app in Open with.
+
+Click **+** in Explorer or right-click and choose **New Space**. The selected space becomes the parent. Click the workspace name in the sidebar or the home icon in the breadcrumb bar to return to the workspace before adding a root space. Blank canvas and Explorer clicks keep the active space open. Type over the selected name, then press Enter or click away. Ctrl+click is the primary edit gesture. Ctrl+click a space to rename it, or use F2 or Rename. Double-clicking only selects the space. Esc cancels renaming and keeps the space. Right-click a row and choose **Delete Space** to remove it and its descendants after confirmation. Drag with the middle mouse button to pan. Hold Ctrl and scroll to zoom around the pointer (10–400%). Use the bottom-right canvas button to center all nodes and fit them in view (10–100%). On an empty canvas it resets the camera. Each space remembers its view locally.
+
+## Canvas nodes
+
+A **node** is an item you can place and edit on a canvas. A **Text Node** contains Markdown. Its Rust type is `TextNode`. The workspace home page is a separate document.
+
+Right-click a blank canvas and choose **Add Node → Text**. Start typing in the new node. In Live, hold Ctrl and click an existing node to edit it, then release Ctrl. Switching to Raw starts editing immediately. Click the raw text to resume without Ctrl. Esc or a click outside finishes editing. Hover over a node or edit its text to show the header. Its buttons fit the height to the text, switch between Live and Raw, or delete the node. The formatting toolbar floats at the bottom of the canvas while editing. Drag the node to move it or drag its edges to resize it. Right-click a node to choose **Size**, **Duplicate Node** or **Delete Node**. Ctrl+D and Delete also work on a selected node outside text editing.
+
+The workspace home page has a full-width Markdown editor below its title. Ctrl+click to edit or use the **</>** button to enter Raw. The home document is created on the first change. Text nodes and the home page show a vertical scrollbar when text overflows. A standalone `---` draws a full-width horizontal rule in Live.
+
+Commit the `.osnova` manifest, `spaces/`, `content/` and `.gitignore` together. Local mappings and locks stay in the ignored `.osnova/` directory. See [OSNOVA Format 1](docs/specifications/format-1.md). Each text node has its own UTF-8 Markdown file. Format 1 stores text nodes in the existing `texts` array. Removing a node leaves the file on disk for recovery.
+
+## Checks
+
+```powershell
+cargo fmt --check
+cargo build --release --locked
+cargo clippy --release --locked --all-targets -- -D warnings
+cargo test --release --locked
+```
+
+## Project documents
+
+- [OSNOVA Format 1](docs/specifications/format-1.md) — file layout, schemas and examples.
+- [Editor theme](assets/themes/dark.json) — colors, typography and dimensions. Rebuild the editor to apply changes.
+
+Keep game workspaces and private assets outside this source tree.
+
+## Git LFS
+
+Run `git lfs install` once per machine before contributing binary assets. Photoshop, Blender and video files use LFS by extension. Place large raster images in a directory named `large-images/` at any depth, for example `assets/large-images/`. The [tracking rules](.gitattributes) use paths and extensions, with no automatic size threshold. Fonts, SVGs and ordinary images stay in Git.

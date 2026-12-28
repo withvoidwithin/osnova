@@ -1,0 +1,428 @@
+{
+  "version": 1,
+  "units": "logical_px",
+  "colorEncoding": "sRGB #RRGGBB[AA]",
+  "color": {
+    "surface": {
+      "window": "#090a0d",
+      "canvas": "#090a0c",
+      "explorer": "#ffffff03",
+      "inspector": "#0d0e11",
+      "card": "#0e0f13",
+      "toolbar": "#15161b",
+      "status": "#101115",
+      "control": "#ffffff06",
+      "dialog": "#0f1015",
+      "selected": "#262437",
+      "selection": "#534c97",
+      "windowFill": "#17181e",
+      "hovered": "#2f2e40",
+      "nodeHeader": "#181920",
+      "formatBar": "#191a22",
+      "settings": "#23242d",
+      "settingsHover": "#38354e",
+      "input": "#17181f",
+      "news": "#13131d",
+      "newsBadge": "#2b2943",
+      "backdrop": "#0000009b",
+      "barShadow": "#00000041"
+    },
+    "text": {
+      "primary": "#f5f5fb",
+      "secondary": "#989bb0",
+      "titleEnd": "#87899d",
+      "selected": "#ffffff",
+      "body": "#a6a8bb",
+      "explorer": "#bdc0cf",
+      "inspector": "#b1b3c5",
+      "control": "#dadbe5",
+      "tagline": "#babcd3",
+      "toolbar": "#c1c3d0",
+      "zoom": "#c3c4d2",
+      "menu": "#b5b5c7",
+      "onLight": "#505165"
+    },
+    "line": {
+      "divider": "#ffffff12",
+      "card": "#ffffff15",
+      "selected": "#9588e5",
+      "toolbar": "#ffffff14",
+      "grid": "#9b99cd22",
+      "connector": "#958acf",
+      "port": "#191827",
+      "portEdge": "#bcaeff",
+      "separator": "#ffffff19",
+      "border": "#ffffff16",
+      "dialog": "#ffffff1a",
+      "node": "#ffffff1c",
+      "nodeHover": "#ffffff40",
+      "rule": "#ffffff3a",
+      "strong": "#ffffff20",
+      "news": "#ffffff1e",
+      "row": "#ffffff18"
+    },
+    "accent": {
+      "main": "#b5afff",
+      "activeTab": "#c1bbff",
+      "tool": "#c2baff",
+      "variable": "#ffb857",
+      "curve": "#969cff",
+      "rule": "#bfb5ff",
+      "event": "#6ce4b5",
+      "draft": "#f1bf79",
+      "success": "#75dcb2",
+      "error": "#ff919b",
+      "readError": "#ff8080",
+      "edit": "#aba2ff2a",
+      "danger": "#ff6e80"
+    },
+    "code": {
+      "base": "#e2e3ed",
+      "keyword": "#bca5ff",
+      "parameter": "#f6bf7d",
+      "callable": "#7adcc5"
+    },
+    "light": {
+      "halo": "#69699aab",
+      "fade": "#43436163",
+      "variable": "#ffa02e1c",
+      "curve": "#778aff20",
+      "rule": "#aca0ff20",
+      "event": "#38dfa417",
+      "selection": "#a496ff0a",
+      "glow": "#705cc415",
+      "tab": "#afa4ff12",
+      "tool": "#a398f92b",
+      "tree": "#ffffff08",
+      "treeGlint": "#ccccff30",
+      "treeEdge": "#ffffff13",
+      "highlight": "#ffffff0f",
+      "shadow": "#00000033",
+      "mark": "#9693ba",
+      "form": "#857ad619",
+      "news": "#8072ec6e",
+      "nativeHalo": "#68689aa6",
+      "spark": "#afa9ff",
+      "indicator": "#ffffff88",
+      "hover": "#ffffff10",
+      "subtle": "#ffffff0c",
+      "row": "#ffffff09",
+      "rowGlow": "#ffffff23",
+      "active": "#ffffff0a",
+      "codeHover": "#ffffff0e"
+    },
+    "chart": {
+      "line": "#9e9cee",
+      "fill": "#aaaaff5c",
+      "point": "#aaaaff44",
+      "axis": "#a4a5ba",
+      "grid": "#ffffff13"
+    }
+  },
+  "fonts": {
+    "ui": [
+      "Manrope",
+      "Segoe UI",
+      "sans-serif"
+    ],
+    "code": [
+      "Consolas",
+      "monospace"
+    ]
+  },
+  "type": {
+    "hero": {
+      "size": 42,
+      "weight": 700,
+      "lineHeight": 50.4,
+      "tracking": -2,
+      "family": "ui"
+    },
+    "project": {
+      "size": 23,
+      "weight": 700,
+      "lineHeight": 32,
+      "tracking": -0.7,
+      "family": "ui"
+    },
+    "wordmark": {
+      "size": 19,
+      "weight": 700,
+      "lineHeight": 26,
+      "tracking": 1,
+      "family": "ui"
+    },
+    "card": {
+      "size": 19,
+      "weight": 600,
+      "lineHeight": 26,
+      "tracking": -0.4,
+      "family": "ui"
+    },
+    "section": {
+      "size": 16,
+      "weight": 600,
+      "lineHeight": 22,
+      "tracking": 0,
+      "family": "ui"
+    },
+    "body": {
+      "size": 15,
+      "weight": 500,
+      "lineHeight": 21,
+      "tracking": 0,
+      "family": "ui"
+    },
+    "row": {
+      "size": 14,
+      "weight": 500,
+      "lineHeight": 20,
+      "tracking": 0,
+      "family": "ui"
+    },
+    "label": {
+      "size": 13,
+      "weight": 500,
+      "lineHeight": 18,
+      "tracking": 0,
+      "family": "ui"
+    },
+    "status": {
+      "size": 12,
+      "weight": 500,
+      "lineHeight": 17,
+      "tracking": 0,
+      "family": "ui"
+    },
+    "code": {
+      "size": 15,
+      "weight": 400,
+      "lineHeight": 27.3,
+      "tracking": 0,
+      "family": "code"
+    },
+    "dialog": {
+      "size": 22,
+      "weight": 700,
+      "lineHeight": 30,
+      "tracking": 0,
+      "family": "ui"
+    },
+    "home": {
+      "size": 40,
+      "weight": 700,
+      "lineHeight": 54,
+      "tracking": 0,
+      "family": "ui"
+    },
+    "confirm": {
+      "size": 21,
+      "weight": 700,
+      "lineHeight": 28,
+      "tracking": 0,
+      "family": "ui"
+    },
+    "create": {
+      "size": 25,
+      "weight": 700,
+      "lineHeight": 34,
+      "tracking": 0,
+      "family": "ui"
+    },
+    "welcome": {
+      "size": 26,
+      "weight": 700,
+      "lineHeight": 35,
+      "tracking": 0,
+      "family": "ui"
+    },
+    "workspaces": {
+      "size": 27,
+      "weight": 700,
+      "lineHeight": 36,
+      "tracking": 0,
+      "family": "ui"
+    },
+    "subheading": {
+      "size": 17,
+      "weight": 700,
+      "lineHeight": 23,
+      "tracking": 0,
+      "family": "ui"
+    }
+  },
+  "layout": {
+    "viewport": [
+      1600,
+      960
+    ],
+    "explorer": 270,
+    "inspector": 292,
+    "header": 80,
+    "tabs": 53,
+    "status": 36,
+    "frame": [
+      950,
+      722
+    ],
+    "grid": 22,
+    "gridDotRadius": 0.85,
+    "headerInset": 28,
+    "sectionInset": [
+      18,
+      22
+    ],
+    "treeInset": 12,
+    "treeLevels": [
+      11,
+      35,
+      63
+    ],
+    "row": 36,
+    "gap": 12,
+    "fieldWidth": 138,
+    "search": [
+      250,
+      40
+    ],
+    "control": 36,
+    "toolbarHeight": 48,
+    "toolbarGap": 19,
+    "tabInset": 18,
+    "tabUnderline": 2,
+    "breadcrumb": 48
+  },
+  "radius": {
+    "panel": 0,
+    "tag": 7,
+    "tree": 9,
+    "control": 10,
+    "medallion": 13,
+    "toolbar": 14,
+    "card": 20,
+    "compact": 6,
+    "recent": 8,
+    "news": 15,
+    "dialog": 16
+  },
+  "icon": {
+    "viewBox": 24,
+    "stroke": 1.55,
+    "cap": "round",
+    "join": "round",
+    "size": 20,
+    "small": 15,
+    "control": 17,
+    "tree": 19,
+    "card": 23,
+    "status": 16,
+    "button": 18
+  },
+  "logo": {
+    "box": [
+      35,
+      38
+    ],
+    "viewBox": [
+      36,
+      38
+    ],
+    "gap": 12
+  },
+  "card": {
+    "padding": [
+      20,
+      22
+    ],
+    "eventTop": 24,
+    "medallion": 42,
+    "marker": [
+      3,
+      27
+    ],
+    "markerTop": 29,
+    "markerBlur": 14,
+    "stroke": 1,
+    "portRadius": 5,
+    "portStroke": 2,
+    "linkStroke": 1.6,
+    "shadow": [
+      0,
+      10,
+      24,
+      0
+    ],
+    "selectedShadow": [
+      0,
+      0,
+      42,
+      0
+    ],
+    "selectedHalo": 4,
+    "lightRadii": [
+      170,
+      150
+    ]
+  },
+  "backlight": {
+    "center": [
+      0.05,
+      -0.11
+    ],
+    "radii": [
+      730,
+      850
+    ],
+    "stops": [
+      0,
+      0.45,
+      0.8
+    ],
+    "nativeRadii": [
+      596,
+      698
+    ]
+  },
+  "proposal": {
+    "colors": {
+      "warning": "#f1bf79",
+      "focus": "#c1bbff",
+      "hover": "#ffffff0a",
+      "pressed": "#ffffff14",
+      "disabled": "#77798b",
+      "drop": "#55dfc2",
+      "overlay": "#06070bb3"
+    },
+    "focusWidth": 2,
+    "focusOffset": 2,
+    "spacing": [
+      4,
+      8,
+      12,
+      16,
+      20,
+      24,
+      32
+    ],
+    "motionMs": {
+      "hover": 90,
+      "overlay": 140
+    },
+    "logoClearance": 9,
+    "logoMinimum": 20
+  },
+  "native": {
+    "markdownHeadings": [
+      28,
+      24,
+      21,
+      19,
+      17,
+      16
+    ],
+    "nodePadding": 16,
+    "interactionHeight": 30,
+    "selectionWidth": 1.5,
+    "boldFrom": 16
+  }
+}
