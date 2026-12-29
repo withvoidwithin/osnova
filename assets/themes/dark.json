@@ -258,7 +258,7 @@
     ],
     "explorer": 270,
     "inspector": 292,
-    "header": 80,
+    "header": 36,
     "tabs": 53,
     "status": 36,
     "frame": [
@@ -290,7 +290,8 @@
     "toolbarGap": 19,
     "tabInset": 18,
     "tabUnderline": 2,
-    "breadcrumb": 48
+    "panelHeader": 24,
+    "breadcrumb": 24
   },
   "radius": {
     "panel": 0,

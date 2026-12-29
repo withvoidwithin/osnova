@@ -1,6 +1,6 @@
 # OSNOVA Format 1
 
-Editor version 0.0.4. All documents use UTF-8. A design folder contains exactly one `.osnova` file. Its initial name matches the workspace name. The file name and the display name can then change independently. The experimental `osnova.json` is outside this format even if it uses the same version marker. No migration is provided.
+Editor version 0.0.5. All documents use UTF-8. A design folder contains exactly one `.osnova` file. Its initial name matches the workspace name. The file name and the display name can then change independently. The experimental `osnova.json` is outside this format even if it uses the same version marker. No migration is provided.
 
 ## Workspace layout
 
@@ -13,7 +13,7 @@ Editor version 0.0.4. All documents use UTF-8. A design folder contains exactly 
 | `.osnova/local.json` | Local JSON map from directory UUIDs to absolute paths. The file and individual entries are optional |
 | `.osnova/write.lock` | Editor write lock |
 
-Track the first four entries together in Git. Empty directories may be absent. Exclude the local folder from portable data. Original assets stay in place. In 0.0.4, directory mappings support configuration only. Media components do not yet reference them.
+Track the first four entries together in Git. Empty directories may be absent. Exclude the local folder from portable data. Original assets stay in place. Image Nodes reference mapped directories by UUID.
 
 ## Reading and writing
 
@@ -24,6 +24,8 @@ Track the first four entries together in Git. Empty directories may be absent. E
 5. The optional `home_text` UUID refers to the home page. An absent or null value indicates an empty page without a file. Text node and home page UUIDs share a single text namespace and must be unique. Each reference requires a corresponding Markdown file. The editor reads it on demand.
 6. Explicit entries determine membership. Do not recover orphaned files by scanning directories after deletion. Renaming preserves IDs. Duplicating a node creates a new UUID and file. Save a copy preserves the IDs of active objects.
 7. Preserve additional JSON fields at every object level, array order and the precision of unknown numbers. Reject unsupported versions and unknown required enum values without writing. Opening a workspace does not rewrite project files or execute their contents.
+
+A space can also contain an optional `images` array. Each Image Node has a unique `id` in the node UUID namespace, a declared asset directory UUID in `root`, a UTF-8 relative `path` with forward slashes and the same `position` and `size` constraints as Text Nodes. Empty components, dot segments, backslashes, colons, NUL and trailing spaces or periods in components are invalid. The image stays external. A missing file or local mapping does not invalidate the document. An empty array may be omitted. Thumbnails, panel layouts and folder grouping preferences are local.
 
 Schemas validate the structure of individual documents. Check ID uniqueness, parent order, file completeness, numeric representability and references separately. The editor saves changed Markdown files first, followed by space documents and finally the manifest. Each file replacement is atomic. There is no workspace-wide transaction.
 

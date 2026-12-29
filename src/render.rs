@@ -54,6 +54,9 @@ pub fn setup(ctx: &Context) {
         s.visuals.window_fill = SURFACE_WINDOW_FILL;
         s.visuals.widgets.hovered.bg_fill = SURFACE_HOVERED;
         s.spacing.interact_size.y = INTERACTION_HEIGHT;
+        s.spacing.scroll.bar_width *= 0.5;
+        s.spacing.scroll.floating_width *= 0.5;
+        s.spacing.scroll.floating_allocated_width *= 0.5;
         s.text_styles.insert(TextStyle::Button, font(FONT_ROW));
     });
 }
@@ -89,10 +92,9 @@ pub fn window_icon() -> IconData {
         height: 64,
     }
 }
-pub fn icon(p: &Painter, name: &'static str, center: Pos2, s: f32, c: Color32) {
+fn icon_texture(p: &Painter, name: &'static str) -> TextureHandle {
     let id = Id::new(("svg", name));
-    let tex = p
-        .ctx()
+    p.ctx()
         .data_mut(|d| d.get_temp::<TextureHandle>(id))
         .unwrap_or_else(|| {
             macro_rules! images{($($n:literal),*)=>{match name{
@@ -100,9 +102,20 @@ pub fn icon(p: &Painter, name: &'static str, center: Pos2, s: f32, c: Color32) {
             let px = svg(
                 images!(
                     "plus",
+                    "doc",
+                    "link",
+                    "minus",
+                    "save",
+                    "refresh",
+                    "lock",
+                    "unlock",
+                    "trash",
                     "tree",
                     "folder",
                     "grid",
+                    "table",
+                    "image",
+                    "search",
                     "chev",
                     "down",
                     "home",
@@ -132,7 +145,13 @@ pub fn icon(p: &Painter, name: &'static str, center: Pos2, s: f32, c: Color32) {
             );
             p.ctx().data_mut(|d| d.insert_temp(id, tex.clone()));
             tex
-        });
+        })
+}
+pub fn menu_icon(ui: &Ui, name: &'static str) -> Image<'static> {
+    Image::new((icon_texture(ui.painter(), name).id(), Vec2::splat(18.))).tint(TEXT_TAGLINE)
+}
+pub fn icon(p: &Painter, name: &'static str, center: Pos2, s: f32, c: Color32) {
+    let tex = icon_texture(p, name);
     p.image(
         tex.id(),
         Rect::from_center_size(center, Vec2::splat(s)),

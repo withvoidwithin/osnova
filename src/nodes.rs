@@ -1,3 +1,5 @@
+mod image;
+pub(crate) use image::Images;
 mod text;
 mod transfer;
 use crate::{
@@ -13,6 +15,9 @@ use transfer::Clipboard;
 
 #[derive(Default)]
 pub struct Board {
+    image: Option<KeyId>,
+    pub asset: Option<crate::model::ImageNode>,
+    pub image_at: Option<[f32; 2]>,
     space: Option<KeyId>,
     home_id: Option<KeyId>,
     selected: HashSet<KeyId>,
@@ -78,12 +83,14 @@ impl Board {
         self.raw.contains(&id)
     }
     pub fn active(&self) -> bool {
-        !self.selected.is_empty()
+        self.image.is_some()
+            || !self.selected.is_empty()
             || self.cutting()
             || self.marquee.is_some()
             || self.editing.is_some()
     }
     pub fn clear(&mut self) {
+        self.image = None;
         self.editing = None;
         self.selected.clear();
         self.marquee = None;
@@ -236,6 +243,14 @@ impl Board {
             ui.menu_button("Add Node", |ui| {
                 if ui.button("Text").clicked() {
                     op = Some(Op::Add);
+                    ui.close_menu();
+                }
+                if ui
+                    .add_enabled(self.asset.is_some(), Button::new("Image"))
+                    .on_hover_text("Use the selection in Asset Browser")
+                    .clicked()
+                {
+                    self.image_at = Some(self.add_at);
                     ui.close_menu();
                 }
             });
@@ -485,6 +500,9 @@ impl Board {
             .iter()
             .position(|s| s.id == space)
             .unwrap();
+        for n in &project.data.spaces[index].content.images {
+            bounds = bounds.union(Rect::from_min_size(n.position.into(), n.size.into()))
+        }
         for i in 0..project.data.spaces[index].content.texts.len() {
             let b = project.data.spaces[index].content.texts[i].clone();
             let mut size = Vec2::from(b.size);
@@ -902,16 +920,18 @@ impl MarkdownView {
             );
         }
         let overflow = galley.size().y > inner.height() + 0.5;
+        let bar_width = 3. * z.min(1.);
+        let bar_margin = 4. * z.min(1.);
         let mut viewport = inner;
         if overflow {
-            viewport.max.x += 10. * z.min(1.);
+            viewport.max.x += bar_width + bar_margin;
         }
         ui.scope_builder(UiBuilder::new().id_salt(id).max_rect(viewport), |ui| {
             ui.set_clip_rect(viewport.intersect(area));
             let style = &mut ui.spacing_mut().scroll;
             style.floating = false;
-            style.bar_width = 6. * z.min(1.);
-            style.bar_inner_margin = 4. * z.min(1.);
+            style.bar_width = bar_width;
+            style.bar_inner_margin = bar_margin;
             style.bar_outer_margin = 0.;
             style.foreground_color = true;
             ui.spacing_mut().interact_size = Vec2::ZERO;

@@ -58,6 +58,7 @@ const ROLES: &[(&str, &str)] = &[
     ("DIM", "/color/text/secondary"),
     ("TEXT_TAGLINE", "/color/text/tagline"),
     ("ICON_BUTTON", "/icon/button"),
+    ("PANEL_HEADER", "/layout/panelHeader"),
     ("HEADER", "/layout/breadcrumb"),
     ("SIDE", "/layout/explorer"),
     ("GRID_STEP", "/layout/grid"),

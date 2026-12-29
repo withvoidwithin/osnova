@@ -1,6 +1,6 @@
 [package]
 name = "osnova"
-version = "0.0.4"
+version = "0.0.5"
 license = "GPL-3.0-only"
 edition = "2024"
 publish = false
@@ -14,6 +14,8 @@ tempfile = "3"
 uuid = {version="1",features=["v4","serde"]}
 fs2 = "0.4"
 resvg = { version = "0.44", default-features = false }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+trash = { version = "5", default-features = false, features = ["coinit_apartmentthreaded"] }
 
 [profile.release]
 strip = true

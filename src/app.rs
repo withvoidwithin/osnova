@@ -1,3 +1,6 @@
+mod assets;
+mod docking;
+use docking::Panel;
 mod cameras;
 mod settings;
 mod welcome;
@@ -27,6 +30,7 @@ pub fn run() -> eframe::Result<()> {
     let window = window::Settings::load();
     let opts = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
+            .with_decorations(!cfg!(windows))
             .with_inner_size(window.size)
             .with_min_inner_size([900., 650.])
             .with_icon(window_icon()),
@@ -59,6 +63,9 @@ struct Edit {
 }
 #[derive(Default)]
 struct Editor {
+    dock: docking::Dock,
+    browser: assets::Browser,
+    media: crate::media::Media,
     board: crate::nodes::Board,
     pending_text: Option<f64>,
     cameras: cameras::Cameras,
@@ -110,6 +117,8 @@ impl Editor {
     }
     fn load_cameras(&mut self) {
         if let Some(p) = &self.project {
+            self.dock = docking::Dock::load(p.data.id);
+            self.browser.load(p);
             self.cameras =
                 cameras::Cameras::load(profile_path(&format!("cameras/{}.json", p.data.id)));
         }
@@ -401,41 +410,11 @@ impl Editor {
             side.y_range(),
             Stroke::new(1_f32, LINE_DIVIDER),
         );
-        icon(&p, "logo", pos2(40., 40.), MARK_SIZE, Color32::WHITE);
-        text(&p, pos2(71., 30.), "OSNOVA", FONT_WORDMARK, WHITE);
-        text(
-            &p,
-            pos2(71., 53.),
-            "Game Design IDE",
-            FONT_LABEL,
-            TEXT_TAGLINE,
-        );
-        p.hline(
-            side.x_range(),
-            LOGO_HEIGHT,
-            Stroke::new(1_f32, LINE_DIVIDER),
-        );
-        let logo = hit(ui, rect(Pos2::ZERO, SIDE, LOGO_HEIGHT), "welcome").on_hover_text("Welcome");
-        if logo.hovered() {
-            p.rect_filled(logo.rect, 0, LIGHT_TREE);
-        }
-        if logo.clicked() {
-            if self.pending_text.is_some() {
-                self.save();
-            }
-            self.board.clear();
-            self.finish(false);
-            if !self.dirty {
-                self.welcome = true;
-                self.error.clear();
-                ui.ctx().request_repaint();
-                return;
-            }
-        }
+        let at = |x, y| side.min + vec2(x, y);
         if self.dirty {
             if button(
                 ui,
-                rect(pos2(16., 100.), 238., 38.),
+                rect(at(16., 100. - LOGO_HEIGHT), side.width() - 32., 38.),
                 "retry",
                 "Retry save",
                 "check",
@@ -447,7 +426,7 @@ impl Editor {
             }
             if button(
                 ui,
-                rect(pos2(16., 147.), 238., 38.),
+                rect(at(16., 147. - LOGO_HEIGHT), side.width() - 32., 38.),
                 "copy",
                 "Save a copy",
                 "folder",
@@ -466,36 +445,46 @@ impl Editor {
                 }
             }
         }
-        let offset = if self.dirty { 0. } else { 125. };
         let data = &self.project.as_ref().unwrap().data;
-        let title = hit(
-            ui,
-            rect(pos2(16., 217. - offset), 238., 34.),
-            "sidebar_home",
-        )
-        .on_hover_text("Workspace home");
-        p.with_clip_rect(rect(pos2(22., 212. - offset), 230., 42.))
-            .text(
-                pos2(22., 235. - offset),
-                Align2::LEFT_CENTER,
-                &data.name,
-                font(FONT_DIALOG),
-                if title.hovered() { ACCENT } else { WHITE },
-            );
+        let inset = 18.;
+        let top = PANEL_HEADER + inset + if self.dirty { 118. } else { 0. };
+        let title_rect = rect(at(inset, top - 5.), side.width() - 2. * inset, 30.);
+        let title = hit(ui, title_rect, "sidebar_home").on_hover_text("Workspace home");
+        text(
+            &p.with_clip_rect(title_rect),
+            at(inset, top + 8.),
+            &data.name,
+            FONT_DIALOG,
+            if title.hovered() { ACCENT } else { WHITE },
+        );
         text(
             &p,
-            pos2(22., 263. - offset),
+            at(inset, top + 34.),
             &format!("{} workspace", data.architecture.label()),
             FONT_LABEL,
             DIM,
         );
+        let section = top + 73.;
+        p.hline(
+            side.x_range(),
+            side.top() + section - 20.,
+            Stroke::new(1_f32, LINE_DIVIDER),
+        );
         let mut action = title.clicked().then_some(Action::Select(None));
-        let heading = hit(ui, rect(pos2(12., 287. - offset), 196., 36.), "explorer");
-        text(&p, pos2(22., 305. - offset), "Explorer", FONT_ROW, DIM);
+        let heading = hit(
+            ui,
+            rect(at(12., section - 18.), side.width() - 46., 36.),
+            "explorer",
+        );
+        text(&p, at(inset, section), "Spaces", FONT_ROW, DIM);
         let selected = self.selected;
         heading.context_menu(|ui| menu(ui, selected, None, &mut action));
-        let add = hit(ui, rect(pos2(SIDE - 30., 290. - offset), 30., 30.), "add")
-            .on_hover_text("New space");
+        let add = hit(
+            ui,
+            rect(at(side.width() - 34., section - 15.), 30., 30.),
+            "add",
+        )
+        .on_hover_text("New space");
         if add.hovered() {
             p.rect_filled(add.rect.shrink(3.), RADIUS_COMPACT, LIGHT_CODE_HOVER);
         }
@@ -509,7 +498,7 @@ impl Editor {
         if add.clicked() {
             action = Some(Action::New(selected))
         }
-        let tree = Rect::from_min_max(pos2(12., 334. - offset), pos2(258., side.bottom() - 8.));
+        let tree = Rect::from_min_max(at(12., section + 21.), side.max - vec2(12., 8.));
         let rows = data.rows(&self.closed);
         let mut destination = None;
         if self.space_drag.is_some()
@@ -526,19 +515,15 @@ impl Editor {
                 Stroke::new(1_f32, ACCENT),
                 StrokeKind::Inside,
             );
-            text(
-                &p,
-                pos2(99., 305. - offset),
-                "Move to root",
-                FONT_LABEL,
-                ACCENT,
-            );
+            text(&p, at(86., section), "Move to root", FONT_LABEL, ACCENT);
         }
         let pointer = ui
             .input(|i| i.pointer.interact_pos())
             .filter(|p| tree.contains(*p));
-        let can_drag =
-            self.pending_delete.is_none() && self.settings.is_none() && self.edit.is_none();
+        let can_drag = self.pending_delete.is_none()
+            && self.settings.is_none()
+            && !self.dock.managing()
+            && self.edit.is_none();
         if !can_drag || ui.input(|i| !i.focused) {
             self.space_drag = None;
         }
@@ -836,6 +821,256 @@ impl eframe::App for Editor {
     }
 }
 impl Editor {
+    fn panel(&mut self, ui: &mut Ui, k: Panel, area: Rect, percent: &mut String) {
+        let mut body = area.shrink2(vec2(10., 6.));
+        body.min.y += PANEL_HEADER;
+        let r = if matches!(k, Panel::Assets | Panel::Preview) {
+            body
+        } else {
+            area
+        };
+        if !r.is_positive() {
+            return;
+        }
+        ui.scope_builder(UiBuilder::new().id_salt(k).max_rect(r), |ui| {
+            ui.set_clip_rect(r);
+            let ctx = &ui.ctx().clone();
+            if ui.input(|i| i.pointer.interact_pos().is_some_and(|p| area.contains(p))) {
+                self.browser
+                    .focus(ui, matches!(k, Panel::Assets | Panel::Preview));
+            }
+            match k {
+                Panel::Explorer => self.sidebar(ui, area),
+                Panel::Assets => self.browser.show(
+                    ui,
+                    self.project.as_ref().unwrap(),
+                    &mut self.media,
+                    self.selected.is_some() && self.dock.visible(Panel::Viewport),
+                ),
+                Panel::Preview => self.browser.preview(ui, &mut self.media),
+                Panel::Viewport => {
+                    let canvas =
+                        Rect::from_min_max(area.min + vec2(0., PANEL_HEADER + HEADER), area.max);
+                    let p = ui.painter().clone();
+                    p.hline(
+                        canvas.x_range(),
+                        canvas.top(),
+                        Stroke::new(1_f32, LINE_DIVIDER),
+                    );
+                    let home = hit(
+                        ui,
+                        rect(area.min + vec2(12., PANEL_HEADER), 32., HEADER),
+                        "workspace_home",
+                    )
+                    .on_hover_text("Workspace home");
+                    if home.hovered() {
+                        p.rect_filled(home.rect, RADIUS_COMPACT, LIGHT_SUBTLE);
+                    }
+                    icon(&p, "home", home.rect.center(), 18., DIM);
+                    if home.clicked() {
+                        self.action(Action::Select(None));
+                        ctx.request_repaint();
+                    }
+                    let data = &self.project.as_ref().unwrap().data;
+                    let mut path = vec![];
+                    let mut space = self.selected.and_then(|id| data.get(id));
+                    while let Some(s) = space {
+                        path.push((Some(s.id), s.name.as_str()));
+                        space = s.parent.and_then(|id| data.get(id));
+                    }
+
+                    let mut navigate = None;
+                    ui.scope_builder(
+                        UiBuilder::new().max_rect(rect(
+                            area.min + vec2(44., PANEL_HEADER),
+                            (canvas.width() - 52.).max(1.),
+                            HEADER,
+                        )),
+                        |ui| {
+                            ui.spacing_mut().interact_size.y = HEADER;
+                            ScrollArea::horizontal()
+                                .id_salt(("path", self.selected))
+                                .stick_to_right(true)
+                                .scroll_bar_visibility(
+                                    scroll_area::ScrollBarVisibility::AlwaysHidden,
+                                )
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 3.;
+                                        for (i, (id, name)) in path.into_iter().rev().enumerate() {
+                                            if i > 0 {
+                                                ui.add_sized(
+                                                    [12., HEADER],
+                                                    Label::new(
+                                                        RichText::new("/")
+                                                            .font(font(FONT_ROW))
+                                                            .color(DIM),
+                                                    ),
+                                                );
+                                            }
+                                            let current = id == self.selected;
+                                            let width =
+                                                p.layout_no_wrap(
+                                                    name.to_owned(),
+                                                    font(FONT_ROW),
+                                                    WHITE,
+                                                )
+                                                .size()
+                                                .x + 12.;
+                                            let (r, _) = ui.allocate_exact_size(
+                                                vec2(width, HEADER),
+                                                Sense::hover(),
+                                            );
+                                            let mut color = WHITE;
+                                            if !current {
+                                                let response = hit(ui, r, ("crumb", id));
+                                                color = if response.hovered() {
+                                                    ui.painter().rect_filled(
+                                                        r,
+                                                        RADIUS_COMPACT,
+                                                        LIGHT_SUBTLE,
+                                                    );
+                                                    ACCENT
+                                                } else {
+                                                    DIM
+                                                };
+                                                if response.clicked() {
+                                                    navigate = Some(id);
+                                                }
+                                            }
+                                            text(
+                                                ui.painter(),
+                                                r.left_center() + vec2(6., 0.),
+                                                name,
+                                                FONT_ROW,
+                                                color,
+                                            );
+                                        }
+                                    });
+                                });
+                        },
+                    );
+                    if let Some(target) = navigate {
+                        self.action(Action::Select(target));
+                        ctx.request_repaint();
+                    }
+                    {
+                        let enabled = self.settings.is_none()
+                            && !self.dock.managing()
+                            && self.pending_delete.is_none()
+                            && !ctx.memory(|m| m.any_popup_open())
+                            && !self.browser.busy();
+                        let fit =
+                            Rect::from_center_size(canvas.max - vec2(36., 36.), Vec2::splat(38.));
+                        let over_fit = self.selected.is_some() && ui.rect_contains_pointer(fit);
+                        let enabled = enabled && !over_fit;
+                        let view = self.cameras.frame(ctx, self.selected, canvas, enabled);
+                        view.grid(&p, canvas);
+                        let project = self.project.as_mut().unwrap();
+                        let mut changed = ui
+                            .scope_builder(UiBuilder::new().max_rect(canvas), |ui| {
+                                ui.set_clip_rect(canvas);
+                                let enabled = enabled && self.edit.is_none();
+                                if let Some(space) = self.selected {
+                                    *percent = format!("{:.0}%    /    ", 100. * view.zoom);
+                                    if ui.input(|i| i.pointer.secondary_clicked())
+                                        || ctx.memory(|m| m.any_popup_open())
+                                    {
+                                        self.board.asset = self.browser.chosen();
+                                    }
+                                    let mut changed =
+                                        self.board.show(ui, canvas, view, project, space, enabled);
+                                    changed |= self.board.images(
+                                        ui,
+                                        canvas,
+                                        view,
+                                        &mut crate::nodes::Images {
+                                            project,
+                                            space,
+                                            media: &mut self.media,
+                                            insert: &mut self.browser.insert,
+                                        },
+                                        enabled,
+                                    );
+                                    changed
+                                } else {
+                                    let origin = canvas.min + vec2(46., 50.);
+                                    let p = p.with_clip_rect(canvas);
+                                    icon(&p, "layers", origin + vec2(9., 0.), 18., ACCENT);
+                                    text(&p, origin + vec2(27., 0.), "Workspace", FONT_LABEL, DIM);
+                                    text(
+                                        &p.with_clip_rect(Rect::from_min_max(
+                                            canvas.min,
+                                            canvas.max - vec2(92., 0.),
+                                        )),
+                                        origin + vec2(0., 46.),
+                                        &project.data.name,
+                                        FONT_HOME,
+                                        WHITE,
+                                    );
+                                    self.board.home(ui, canvas, project, enabled)
+                                }
+                            })
+                            .inner;
+                        if let Some(space) = self.selected {
+                            let button =
+                                hit(ui, fit, "fit_content").on_hover_text("Center and fit content");
+                            p.rect_filled(
+                                fit,
+                                RADIUS_TREE,
+                                if button.hovered() {
+                                    SURFACE_SELECTED
+                                } else {
+                                    SURFACE_TOOLBAR
+                                },
+                            );
+                            p.rect_stroke(
+                                fit,
+                                RADIUS_TREE,
+                                Stroke::new(1_f32, LINE_STRONG),
+                                StrokeKind::Inside,
+                            );
+                            icon(
+                                &p,
+                                "fit",
+                                fit.center(),
+                                20.,
+                                if button.hovered() { ACCENT } else { WHITE },
+                            );
+                            if button.clicked() {
+                                let bounds = self.board.bounds(ctx, project, space);
+                                self.cameras.fit(space, canvas, bounds);
+                                ctx.request_repaint();
+                            }
+                        }
+                        if enabled
+                            && let Some(target) = self.board.drop_target
+                            && ctx.input(|i| i.pointer.primary_released())
+                        {
+                            let dest = self.cameras.saved(target);
+                            let center =
+                                ((canvas.center() - dest.origin(canvas)) / dest.zoom).to_pos2();
+                            match self.board.drop_on(ctx, project, target, center) {
+                                Ok(bounds) => {
+                                    self.selected = Some(target);
+                                    self.cameras.focus(target, canvas, bounds);
+                                    changed = true;
+                                }
+                                Err(e) => self.error = e,
+                            }
+                        }
+                        if let Some(e) = self.board.transfer_error.take() {
+                            self.error = e;
+                        }
+                        if changed {
+                            self.pending_text = Some(ctx.input(|i| i.time) + 0.4);
+                            ctx.request_repaint();
+                        }
+                    }
+                }
+            }
+        });
+    }
     fn draw(&mut self, ctx: &Context) {
         if let Some(t) = self.pending_text {
             let remaining = t - ctx.input(|i| i.time);
@@ -857,12 +1092,21 @@ impl Editor {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose)
             }
         }
-        if self.pending_delete.is_none()
+        if !self.browser.busy()
+            && !self.dock.managing()
+            && !ctx.wants_keyboard_input()
+            && self.pending_delete.is_none()
             && self.settings.is_none()
             && !self.welcome
             && self.edit.is_none()
             && self.form.is_none()
         {
+            if self.space_drag.is_none()
+                && !ctx.memory(|m| m.any_popup_open())
+                && !ctx.input(|i| i.pointer.any_down())
+            {
+                self.dock.shortcuts(ctx);
+            }
             if self.space_drag.is_some() {
                 if ctx.input(|i| i.key_pressed(Key::Escape)) {
                     self.space_drag = None;
@@ -871,10 +1115,6 @@ impl Editor {
                 if ctx.input(|i| i.key_pressed(Key::Escape)) {
                     self.board.cancel_cut();
                     self.board.clear();
-                }
-            } else if ctx.input(|i| i.key_pressed(Key::F2)) {
-                if let Some(id) = self.selected {
-                    self.action(Action::Rename(id))
                 }
             } else if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.selected = None
@@ -886,195 +1126,50 @@ impl Editor {
             let p = ui.painter().clone();
             let screen = (self.welcome, self.form.is_some());
             let mut percent = String::new();
+            background(&p, b);
+            self.title_bar(ui, b);
             if self.welcome {
                 self.cameras.frame(ctx, None, canvas, false);
                 let area = Rect::from_min_max(b.min, pos2(b.right(), canvas.bottom()));
-                background(&p, b);
-                crate::canvas::View::default().grid(&p, area);
+                let content = Rect::from_min_max(area.min + vec2(0., LOGO_HEIGHT), area.max);
+                crate::canvas::View::default().grid(&p, content);
                 if self.form.is_some() {
                     self.workspace_form(ui, area)
                 } else {
-                    self.show_welcome(ui, area)
+                    self.show_welcome(ui, if area.height() < 620. { content } else { area })
                 }
             } else {
-                background(&p, b);
                 self.board.drop_target = None;
-                self.sidebar(ui, Rect::from_min_max(b.min, pos2(SIDE, canvas.bottom())));
-                p.hline(canvas.x_range(), HEADER, Stroke::new(1_f32, LINE_DIVIDER));
-                let home = hit(ui, rect(pos2(SIDE + 12., 8.), 32., 32.), "workspace_home")
-                    .on_hover_text("Workspace home");
-                if home.hovered() {
-                    p.rect_filled(home.rect, RADIUS_COMPACT, LIGHT_SUBTLE);
-                }
-                icon(&p, "home", home.rect.center(), 18., DIM);
-                if home.clicked() {
-                    self.action(Action::Select(None));
-                    ctx.request_repaint();
-                }
-                let data = &self.project.as_ref().unwrap().data;
-                let mut path = vec![];
-                let mut space = self.selected.and_then(|id| data.get(id));
-                while let Some(s) = space {
-                    path.push((Some(s.id), s.name.as_str()));
-                    space = s.parent.and_then(|id| data.get(id));
-                }
-
-                let mut navigate = None;
-                ui.scope_builder(
-                    UiBuilder::new().max_rect(rect(
-                        pos2(SIDE + 44., 8.),
-                        canvas.width() - 56.,
-                        32.,
-                    )),
-                    |ui| {
-                        ScrollArea::horizontal()
-                            .id_salt(("path", self.selected))
-                            .stick_to_right(true)
-                            .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 3.;
-                                    for (i, (id, name)) in path.into_iter().rev().enumerate() {
-                                        if i > 0 {
-                                            ui.add_sized(
-                                                [12., 32.],
-                                                Label::new(
-                                                    RichText::new("/")
-                                                        .font(font(FONT_ROW))
-                                                        .color(DIM),
-                                                ),
-                                            );
-                                        }
-                                        let current = id == self.selected;
-                                        let width = p
-                                            .layout_no_wrap(name.to_owned(), font(FONT_ROW), WHITE)
-                                            .size()
-                                            .x
-                                            + 12.;
-                                        let (r, _) = ui
-                                            .allocate_exact_size(vec2(width, 32.), Sense::hover());
-                                        let mut color = WHITE;
-                                        if !current {
-                                            let response = hit(ui, r, ("crumb", id));
-                                            color = if response.hovered() {
-                                                ui.painter().rect_filled(
-                                                    r,
-                                                    RADIUS_COMPACT,
-                                                    LIGHT_SUBTLE,
-                                                );
-                                                ACCENT
-                                            } else {
-                                                DIM
-                                            };
-                                            if response.clicked() {
-                                                navigate = Some(id);
-                                            }
-                                        }
-                                        text(
-                                            ui.painter(),
-                                            r.left_center() + vec2(6., 0.),
-                                            name,
-                                            FONT_ROW,
-                                            color,
-                                        );
+                let slots = self.dock.slots(
+                    ui,
+                    Rect::from_min_max(
+                        b.min + vec2(0., LOGO_HEIGHT),
+                        pos2(b.right(), canvas.bottom()),
+                    ),
+                );
+                for k in [
+                    Panel::Explorer,
+                    Panel::Assets,
+                    Panel::Preview,
+                    Panel::Viewport,
+                ] {
+                    if let Some((_, area)) = slots.iter().find(|(id, _)| *id == k) {
+                        self.panel(ui, k, *area, &mut percent);
+                    } else if let Some((id, builder)) = self.dock.window(k, ctx.pixels_per_point())
+                    {
+                        ctx.show_viewport_immediate(id, builder, |child, _| {
+                            if !self.dock.observe_window(k, child) {
+                                return;
+                            }
+                            CentralPanel::default()
+                                .frame(Frame::NONE)
+                                .show(child, |ui| {
+                                    self.panel(ui, k, ui.max_rect(), &mut percent);
+                                    if child.input(|i| !i.events.is_empty()) {
+                                        child.request_repaint_of(ViewportId::ROOT);
                                     }
                                 });
-                            });
-                    },
-                );
-                if let Some(target) = navigate {
-                    self.action(Action::Select(target));
-                    ctx.request_repaint();
-                }
-                {
-                    let enabled = self.settings.is_none()
-                        && self.pending_delete.is_none()
-                        && !ctx.memory(|m| m.any_popup_open());
-                    let fit = Rect::from_center_size(canvas.max - vec2(36., 36.), Vec2::splat(38.));
-                    let over_fit = self.selected.is_some() && ui.rect_contains_pointer(fit);
-                    let enabled = enabled && !over_fit;
-                    let view = self.cameras.frame(ctx, self.selected, canvas, enabled);
-                    view.grid(&p, canvas);
-                    let project = self.project.as_mut().unwrap();
-                    let mut changed = ui
-                        .scope_builder(UiBuilder::new().max_rect(canvas), |ui| {
-                            ui.set_clip_rect(canvas);
-                            let enabled = enabled && self.edit.is_none();
-                            if let Some(space) = self.selected {
-                                percent = format!("{:.0}%    /    ", 100. * view.zoom);
-                                self.board.show(ui, canvas, view, project, space, enabled)
-                            } else {
-                                let origin = canvas.min + vec2(46., 50.);
-                                let p = p.with_clip_rect(canvas);
-                                icon(&p, "layers", origin + vec2(9., 0.), 18., ACCENT);
-                                text(&p, origin + vec2(27., 0.), "Workspace", FONT_LABEL, DIM);
-                                text(
-                                    &p.with_clip_rect(Rect::from_min_max(
-                                        canvas.min,
-                                        canvas.max - vec2(92., 0.),
-                                    )),
-                                    origin + vec2(0., 46.),
-                                    &project.data.name,
-                                    FONT_HOME,
-                                    WHITE,
-                                );
-                                self.board.home(ui, canvas, project, enabled)
-                            }
-                        })
-                        .inner;
-                    if let Some(space) = self.selected {
-                        let button =
-                            hit(ui, fit, "fit_content").on_hover_text("Center and fit content");
-                        p.rect_filled(
-                            fit,
-                            RADIUS_TREE,
-                            if button.hovered() {
-                                SURFACE_SELECTED
-                            } else {
-                                SURFACE_TOOLBAR
-                            },
-                        );
-                        p.rect_stroke(
-                            fit,
-                            RADIUS_TREE,
-                            Stroke::new(1_f32, LINE_STRONG),
-                            StrokeKind::Inside,
-                        );
-                        icon(
-                            &p,
-                            "fit",
-                            fit.center(),
-                            20.,
-                            if button.hovered() { ACCENT } else { WHITE },
-                        );
-                        if button.clicked() {
-                            let bounds = self.board.bounds(ctx, project, space);
-                            self.cameras.fit(space, canvas, bounds);
-                            ctx.request_repaint();
-                        }
-                    }
-                    if enabled
-                        && let Some(target) = self.board.drop_target
-                        && ctx.input(|i| i.pointer.primary_released())
-                    {
-                        let dest = self.cameras.saved(target);
-                        let center =
-                            ((canvas.center() - dest.origin(canvas)) / dest.zoom).to_pos2();
-                        match self.board.drop_on(ctx, project, target, center) {
-                            Ok(bounds) => {
-                                self.selected = Some(target);
-                                self.cameras.focus(target, canvas, bounds);
-                                changed = true;
-                            }
-                            Err(e) => self.error = e,
-                        }
-                    }
-                    if let Some(e) = self.board.transfer_error.take() {
-                        self.error = e;
-                    }
-                    if changed {
-                        self.pending_text = Some(ctx.input(|i| i.time) + 0.4);
-                        ctx.request_repaint();
+                        });
                     }
                 }
             }
@@ -1120,8 +1215,22 @@ impl Editor {
                 DIM,
             );
         });
+        #[cfg(windows)]
+        if !self.window.maximized {
+            window::resize_edges(ctx);
+        }
         self.cameras.tick(ctx);
         self.show_settings(ctx);
+        self.dock.show_manager(ctx);
+        if !self.welcome
+            && !self.dock.managing()
+            && self.settings.is_none()
+            && self.pending_delete.is_none()
+            && let Some(p) = &mut self.project
+        {
+            self.browser.dialogs(ctx, p, &mut self.media);
+        }
+
         if let Some((id, count)) = self.pending_delete {
             self.confirm_delete(ctx, id, count);
         }
@@ -1134,10 +1243,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_panels_and_image_placement() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let d = tempfile::tempdir().unwrap();
+        let a = tempfile::tempdir().unwrap();
+        let mut p = Project::create("Test", d.path(), a.path(), Architecture::Ecs).unwrap();
+        let space = p.data.create(None);
+        let root = p.data.assets[0].id;
+        let mut editor = Editor {
+            project: Some(p),
+            selected: Some(space),
+            ..Default::default()
+        };
+        editor.browser.insert = Some(crate::model::ImageNode::new(
+            root,
+            "missing.png".into(),
+            [0.; 2],
+            [120., 60.],
+        ));
+        for _ in 0..3 {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(rect(Pos2::ZERO, 1280., 820.)),
+                    ..Default::default()
+                },
+                |ctx| editor.draw(ctx),
+            );
+        }
+        let images = &editor.project.as_ref().unwrap().data.spaces[0]
+            .content
+            .images;
+        assert_eq!(images.len(), 1);
+        assert!(images[0].position[0] > 0.);
+    }
+    #[test]
     fn navigation_and_confirmed_branch_deletion() {
         let ctx = Context::default();
         setup(&ctx);
         let mut editor = Editor {
+            dock: docking::Dock::canvas_fixture(),
             welcome: true,
             ..Default::default()
         };
@@ -1185,10 +1330,10 @@ mod tests {
         p.new_text(node.id, "Example".into());
         p.data.spaces[0].content.texts.push(node);
         frame(&mut editor, vec![]);
-        click(&mut editor, pos2(110., 227.));
+        click(&mut editor, pos2(110., 190.));
         assert_eq!(editor.selected, Some(id));
         click(&mut editor, pos2(1244., 748.));
-        let area = rect(pos2(270., 48.), 1010., 736.);
+        let area = rect(pos2(270., 84.), 1010., 700.);
         let view = editor.cameras.frame(&ctx, Some(id), area, false);
         let bounds = editor
             .board
@@ -1204,7 +1349,7 @@ mod tests {
             Some(id),
             "canvas click must preserve active space"
         );
-        click(&mut editor, pos2(40., 40.));
+        click(&mut editor, pos2(40., 18.));
         assert!(editor.welcome);
         click(&mut editor, pos2(639., 417.));
         assert!(editor.settings.is_some());
@@ -1214,7 +1359,7 @@ mod tests {
         click(&mut editor, pos2(320., 406.));
         assert!(!editor.welcome);
         assert_eq!(editor.selected, Some(id));
-        click(&mut editor, pos2(40., 40.));
+        click(&mut editor, pos2(40., 18.));
         assert!(editor.welcome);
         click(&mut editor, pos2(1118., 144.));
         assert!(!editor.welcome);
@@ -1226,17 +1371,17 @@ mod tests {
         editor.save();
         editor.selected = Some(child);
         frame(&mut editor, vec![]);
-        click(&mut editor, pos2(330., 24.));
+        click(&mut editor, pos2(330., 72.));
         assert_eq!(editor.selected, Some(id));
-        click(&mut editor, pos2(48., 110.));
+        click(&mut editor, pos2(48., 86.));
         assert_eq!(editor.selected, None);
         editor.selected = Some(child);
-        click(&mut editor, pos2(298., 24.));
+        click(&mut editor, pos2(298., 72.));
         assert!(editor.selected.is_none());
         let request = |e: &mut Editor| {
-            press(e, pos2(100., 260.), PointerButton::Secondary);
+            press(e, pos2(100., 223.), PointerButton::Secondary);
             frame(e, vec![]);
-            click(e, pos2(150., 350.));
+            click(e, pos2(150., 313.));
             frame(e, vec![]);
             assert_eq!(e.pending_delete, Some((child, 2)));
         };
@@ -1266,6 +1411,7 @@ mod tests {
         let child = p.data.create(Some(second));
         p.save().unwrap();
         let mut e = Editor {
+            dock: docking::Dock::canvas_fixture(),
             selected: Some(child),
             project: Some(p),
             ..Default::default()
@@ -1296,14 +1442,14 @@ mod tests {
             assert_eq!(e.selected, Some(child));
             Project::open(dir.path()).unwrap().data
         };
-        let row = 209. + ROW_HEIGHT * 0.5;
+        let row = 172. + ROW_HEIGHT * 0.5;
         let w = drag(row + ROW_HEIGHT, row);
         assert_eq!(w.get(second).unwrap().parent, Some(first));
         let w = drag(row, row + 2. * ROW_HEIGHT);
         assert_eq!(w.get(first).unwrap().parent, None);
         let w = drag(row + ROW_HEIGHT, 550.);
         assert_eq!(w.get(second).unwrap().parent, None);
-        let w = drag(row + ROW_HEIGHT, 212.);
+        let w = drag(row + ROW_HEIGHT, 175.);
         assert_eq!(w.spaces[0].id, second);
         assert_eq!(w.get(child).unwrap().parent, Some(second));
     }
@@ -1326,6 +1472,7 @@ mod tests {
         let target = p.data.create(None);
         p.save().unwrap();
         let mut e = Editor {
+            dock: docking::Dock::canvas_fixture(),
             project: Some(p),
             selected: Some(space),
             ..Default::default()
@@ -1377,7 +1524,7 @@ mod tests {
             frame(e, vec![Event::PointerMoved(to)], plain);
             frame(e, vec![button(to, false)], plain);
         };
-        drag(&mut e, pos2(350., 190.), pos2(830., 385.));
+        drag(&mut e, pos2(350., 226.), pos2(830., 421.));
         frame(&mut e, vec![Event::Copy], ctrl);
         frame(
             &mut e,
@@ -1393,9 +1540,9 @@ mod tests {
             "Sample"
         );
         frame(&mut e, vec![key(Key::Delete, plain)], plain);
-        click(&mut e, pos2(500., 270.), plain);
-        click(&mut e, pos2(500., 390.), Modifiers::SHIFT);
-        drag(&mut e, pos2(500., 270.), pos2(510., 280.));
+        click(&mut e, pos2(500., 306.), plain);
+        click(&mut e, pos2(500., 426.), Modifiers::SHIFT);
+        drag(&mut e, pos2(500., 306.), pos2(510., 316.));
         let nodes = &e.project.as_ref().unwrap().data.spaces[0].content.texts;
         assert_eq!(nodes[0].position, [140., 162.]);
         assert_eq!(nodes[1].position, [140., 282.]);
@@ -1419,7 +1566,7 @@ mod tests {
         );
         frame(&mut e, vec![key(Key::A, ctrl)], ctrl);
         frame(&mut e, vec![Event::Copy], ctrl);
-        click(&mut e, pos2(105., 225. + ROW_HEIGHT), plain);
+        click(&mut e, pos2(105., 188. + ROW_HEIGHT), plain);
         frame(
             &mut e,
             vec![Event::Paste("OSNOVA node selection".into())],
@@ -1430,10 +1577,10 @@ mod tests {
         assert_ne!(copied[1].id, id2);
         assert_eq!(copied[1].position[1] - copied[0].position[1], 120.);
         frame(&mut e, vec![key(Key::Delete, plain)], plain);
-        click(&mut e, pos2(105., 225.), plain);
+        click(&mut e, pos2(105., 188.), plain);
         frame(&mut e, vec![key(Key::A, ctrl)], ctrl);
         frame(&mut e, vec![Event::Cut], ctrl);
-        click(&mut e, pos2(105., 225. + ROW_HEIGHT), plain);
+        click(&mut e, pos2(105., 188. + ROW_HEIGHT), plain);
         assert_eq!(e.selected, Some(target));
         frame(&mut e, vec![Event::PointerMoved(pos2(700., 410.))], plain);
         frame(
@@ -1445,7 +1592,7 @@ mod tests {
         assert!(p.data.spaces[0].content.texts.is_empty());
         assert_eq!(p.data.spaces[1].content.texts[1].id, id2);
         p.save().unwrap();
-        drag(&mut e, pos2(700., 350.), pos2(105., 225.));
+        drag(&mut e, pos2(700., 350.), pos2(105., 188.));
         assert_eq!(e.selected, Some(space));
         e.save();
         let mut saved = Project::open(d.path()).unwrap();
@@ -1476,6 +1623,7 @@ mod tests {
         p.new_text(id, "Sample".into());
         p.save().unwrap();
         let mut e = Editor {
+            dock: docking::Dock::canvas_fixture(),
             project: Some(p),
             selected: Some(space),
             ..Default::default()
@@ -1514,10 +1662,10 @@ mod tests {
         let plain = Modifiers::NONE;
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         frame(&mut e, vec![], plain);
-        click(&mut e, pos2(500., 230.), plain);
+        click(&mut e, pos2(500., 266.), plain);
         frame(&mut e, vec![Event::Text("bad".into())], plain);
         assert_eq!(e.project.as_mut().unwrap().read_text(id).unwrap(), "Sample");
-        click(&mut e, pos2(500., 230.), ctrl);
+        click(&mut e, pos2(500., 266.), ctrl);
         frame(&mut e, vec![key(Key::A, ctrl)], ctrl);
         frame(&mut e, vec![Event::Text("Test".into())], plain);
         assert_eq!(e.project.as_mut().unwrap().read_text(id).unwrap(), "Test");
@@ -1530,7 +1678,7 @@ mod tests {
             Project::open(d.path()).unwrap().read_text(id).unwrap(),
             "**Test**"
         );
-        click(&mut e, pos2(500., 230.), plain);
+        click(&mut e, pos2(500., 266.), plain);
         frame(&mut e, vec![key(Key::D, ctrl)], ctrl);
         assert_eq!(
             e.project.as_ref().unwrap().data.spaces[0]
@@ -1551,12 +1699,12 @@ mod tests {
         e.project.as_mut().unwrap().data.spaces[0].content.texts[0].sizing =
             crate::model::Sizing::Fixed;
         frame(&mut e, vec![], plain);
-        click(&mut e, pos2(680., 218.), plain);
+        click(&mut e, pos2(680., 254.), plain);
         assert_eq!(
             e.project.as_ref().unwrap().data.spaces[0].content.texts[0].sizing,
             crate::model::Sizing::AutoHeight
         );
-        click(&mut e, pos2(710., 218.), plain);
+        click(&mut e, pos2(710., 254.), plain);
         assert!(e.board.is_raw(id));
         frame(&mut e, vec![Event::Text("!".into())], plain);
         assert!(
@@ -1569,7 +1717,7 @@ mod tests {
         );
         frame(&mut e, vec![key(Key::Escape, plain)], plain);
         frame(&mut e, vec![], plain);
-        click(&mut e, pos2(500., 244.), plain);
+        click(&mut e, pos2(500., 280.), plain);
         frame(&mut e, vec![Event::Text("?".into())], plain);
         assert!(
             e.project
@@ -1579,7 +1727,7 @@ mod tests {
                 .unwrap()
                 .contains('?')
         );
-        click(&mut e, pos2(740., 218.), plain);
+        click(&mut e, pos2(740., 254.), plain);
         assert!(
             e.project.as_ref().unwrap().data.spaces[0]
                 .content
@@ -1595,6 +1743,7 @@ mod tests {
         let mut p = Project::in_memory();
         let space = p.data.create(None);
         let mut e = Editor {
+            dock: docking::Dock::canvas_fixture(),
             project: Some(p),
             ..Default::default()
         };
@@ -1633,7 +1782,7 @@ mod tests {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         frame(&mut e, vec![], plain);
 
-        let row = pos2(105., 225.);
+        let row = pos2(105., 188.);
         click(&mut e, row, plain);
         click(&mut e, row, plain);
         assert!(e.edit.is_none());
@@ -1643,17 +1792,17 @@ mod tests {
         frame(&mut e, vec![], plain);
         frame(&mut e, vec![key(Key::Escape, plain)], plain);
         assert!(e.edit.is_none());
-        click(&mut e, pos2(298., 24.), plain);
+        click(&mut e, pos2(298., 72.), plain);
         frame(&mut e, vec![], plain);
         assert_eq!(e.selected, None);
-        click(&mut e, pos2(500., 250.), plain);
+        click(&mut e, pos2(500., 286.), plain);
         assert!(!e.board.active());
-        click(&mut e, pos2(1216., 144.), plain);
+        click(&mut e, pos2(1216., 180.), plain);
         assert!(e.board.active());
         assert!(e.project.as_ref().unwrap().data.home_text.is_none());
         frame(&mut e, vec![key(Key::Escape, plain)], plain);
-        click(&mut e, pos2(1216., 144.), plain);
-        click(&mut e, pos2(500., 250.), ctrl);
+        click(&mut e, pos2(1216., 180.), plain);
+        click(&mut e, pos2(500., 286.), ctrl);
         frame(&mut e, vec![Event::Text("Home".into())], plain);
         let p = e.project.as_mut().unwrap();
         let id = p.data.home_text.unwrap();

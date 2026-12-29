@@ -38,10 +38,40 @@ impl AssetRoot {
         }
     }
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ImageNode {
+    pub id: Id,
+    pub root: Id,
+    pub path: String,
+    pub position: [f32; 2],
+    pub size: [f32; 2],
+    #[serde(flatten)]
+    extra: Extra,
+}
+impl ImageNode {
+    pub fn new(root: Id, path: String, position: [f32; 2], size: [f32; 2]) -> Self {
+        Self {
+            id: Id::new_v4(),
+            root,
+            path,
+            position,
+            size,
+            extra: Extra::new(),
+        }
+    }
+}
+pub fn relative_asset(path: &str) -> bool {
+    !path.contains(['\\', ':', '\0'])
+        && path
+            .split('/')
+            .all(|c| !matches!(c, "" | "." | "..") && !c.ends_with(['.', ' ']))
+}
 #[derive(Default, Serialize, Deserialize)]
 pub struct Content {
     /// Text nodes on this canvas, stored under the Format 1 key "texts".
     pub texts: Vec<TextNode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageNode>,
     #[serde(flatten)]
     extra: Extra,
 }
@@ -107,6 +137,18 @@ impl Workspace {
         let mut text_ids: HashSet<_> = self.home_text.into_iter().collect();
         let mut seen = HashSet::new();
         for s in &self.spaces {
+            for image in &s.content.images {
+                if !roots.contains(&image.root) {
+                    return Err("This directory is used by an Image Node.".into());
+                }
+                if !text_ids.insert(image.id)
+                    || !relative_asset(&image.path)
+                    || !image.position.iter().all(|v| v.is_finite())
+                    || image.size.iter().any(|v| !v.is_finite() || *v < 1.)
+                {
+                    return Err("Invalid image reference, geometry or duplicate ID.".into());
+                }
+            }
             for b in &s.content.texts {
                 if !text_ids.insert(b.id)
                     || !b.position.iter().all(|v| v.is_finite())

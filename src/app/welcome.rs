@@ -116,7 +116,7 @@ impl Editor {
                 StrokeKind::Inside,
             );
             if i == 2 {
-                icon(&p, "text", tile.center(), 21., ACCENT);
+                icon(&p, "image", tile.center(), 21., ACCENT);
             }
         }
         let at = |x, y| news.min + vec2(x, y);
@@ -127,18 +127,18 @@ impl Editor {
             FONT_LABEL,
             ACCENT,
         );
-        text(&p, at(22., 64.), "Node Selection", FONT_WORDMARK, WHITE);
+        text(&p, at(22., 64.), "Asset Browser", FONT_WORDMARK, WHITE);
         text(
             &p,
             at(22., 100.),
-            "Select and move nodes together.",
+            "Drag images onto the canvas.",
             FONT_ROW,
             DIM,
         );
         text(
             &p,
             at(22., 121.),
-            "Reorder spaces in Explorer.",
+            "Save and switch panel layouts.",
             FONT_ROW,
             DIM,
         );
@@ -434,20 +434,20 @@ impl Page {
                 );
                 for (title, details) in [
                     (
-                        "Select multiple nodes",
-                        "Drag from empty canvas to enclose nodes. Shift-click to toggle a node or press Ctrl+A to select all.",
+                        "Browse assets",
+                        "Connect folders in Workspace Settings. Search PNG, JPEG, WebP and SVG files. Press Space for a larger preview.",
                     ),
                     (
-                        "Copy and move groups",
-                        "Use Ctrl+C or Ctrl+X, then Ctrl+V in any space in this workspace. Esc cancels a cut.",
+                        "Add Image Nodes",
+                        "Drag an image onto the canvas. Resize it from the lower-right corner. Deleting the node leaves the file in place.",
                     ),
                     (
-                        "Move nodes through Explorer",
-                        "Drop a selection on another space. The space opens with the camera focused on the group.",
+                        "Organize files",
+                        "Ctrl-click to rename. File actions change the originals. Refresh after changes outside OSNOVA.",
                     ),
                     (
-                        "Organize spaces",
-                        "Drag a branch to a row edge to reorder it, to the middle to nest it, or to the Explorer heading to move it to the root.",
+                        "Arrange panels",
+                        "Drag a panel title to dock it or open a separate window. Layouts save automatically. F1 through F8 switch layouts in list order.",
                     ),
                 ] {
                     ui.add_space(12.);

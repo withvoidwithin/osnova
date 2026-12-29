@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "OSNOVA Format 1 — space",
+  "title": "OSNOVA Format 1 \u2014 space",
   "type": "object",
   "required": [
     "texts"
@@ -44,6 +44,38 @@
               "AutoHeight",
               "Fixed"
             ]
+          }
+        }
+      }
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "root",
+          "path",
+          "position",
+          "size"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/properties/texts/items/properties/id"
+          },
+          "root": {
+            "$ref": "#/properties/texts/items/properties/id"
+          },
+          "position": {
+            "$ref": "#/properties/texts/items/properties/position"
+          },
+          "size": {
+            "$ref": "#/properties/texts/items/properties/size"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^/\\\\:]+(/[^/\\\\:]+)*$"
           }
         }
       }
