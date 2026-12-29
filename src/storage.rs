@@ -78,7 +78,9 @@ impl Revisions {
         Ok(value)
     }
     fn write(&mut self, path: PathBuf, value: &impl serde::Serialize) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(value).map_err(err)?;
+        self.write_bytes(path, serde_json::to_vec_pretty(value).map_err(err)?)
+    }
+    fn write_bytes(&mut self, path: PathBuf, bytes: Vec<u8>) -> Result<(), String> {
         let old = self.0.get(&path);
         if old.is_some_and(|(_, original)| *original == bytes) {
             return Ok(());
@@ -292,11 +294,29 @@ impl Project {
             doc.revision = Some(doc.text.clone());
         }
 
+        // A move changes two spaces. Check both revisions before removing any source IDs.
+        let mut pending = Vec::new();
         for space in &self.data.spaces {
-            self.revisions.write(
-                self.dir.join(format!("spaces/{}.json", space.id)),
-                &space.content,
-            )?;
+            let path = self.dir.join(format!("spaces/{}.json", space.id));
+            let bytes = serde_json::to_vec_pretty(&space.content).map_err(err)?;
+            if let Some((old, original)) = self.revisions.0.get(&path) {
+                if *original == bytes {
+                    continue;
+                }
+                safe(&path)?;
+                if fs::read(&path).map_err(err)? != *old {
+                    return Err(format!(
+                        "{}.json changed on disk. Save a copy in another folder.",
+                        space.id
+                    ));
+                }
+            } else if path.try_exists().map_err(err)? {
+                return Err(format!("{}.json already exists.", space.id));
+            }
+            pending.push((path, bytes));
+        }
+        for (path, bytes) in pending {
+            self.revisions.write_bytes(path, bytes)?;
         }
         self.revisions.write(self.file.clone(), &self.data)?;
         Ok(())

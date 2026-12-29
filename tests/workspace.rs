@@ -170,3 +170,38 @@ fn local_mapping_and_layout_do_not_rewrite_shared_data() {
         65.
     );
 }
+
+#[test]
+fn move_interleaved_branch_and_reopen() {
+    use osnova::model::SpaceDrop::*;
+    let dir = tempdir().unwrap();
+    let assets = tempdir().unwrap();
+    let mut p = Project::create("North", dir.path(), assets.path(), Architecture::Ecs).unwrap();
+    let w = &mut p.data;
+    let a = w.create(None);
+    let b = w.create(None);
+    let c = w.create(Some(a));
+    let d = w.create(Some(b));
+    let e = w.create(Some(c));
+    let original = serde_json::to_value(&*w).unwrap();
+    for invalid in [Inside(c), Before(e), After(a), Inside(e), Before(b)] {
+        assert!(!w.move_space(a, invalid));
+    }
+    assert_eq!(serde_json::to_value(&*w).unwrap(), original);
+    assert!(w.move_space(a, Inside(b)));
+    assert!(w.move_space(a, Before(d)));
+    assert_eq!(w.get(a).unwrap().parent, Some(b));
+    assert!(w.move_space(a, After(d)));
+    assert!(w.move_space(c, Root));
+    assert!(w.move_space(c, Before(b)));
+    w.validate().unwrap();
+    p.save().unwrap();
+    let w = Project::open(dir.path()).unwrap().data;
+    assert_eq!(
+        w.rows(&HashSet::new())
+            .into_iter()
+            .map(|(s, depth, _)| (s.id, depth))
+            .collect::<Vec<_>>(),
+        [(c, 0), (e, 1), (b, 0), (d, 1), (a, 1)]
+    );
+}

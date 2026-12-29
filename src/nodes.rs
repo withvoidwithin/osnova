@@ -1,4 +1,5 @@
 mod text;
+mod transfer;
 use crate::{
     canvas::View,
     model::{Id as KeyId, Sizing, TextNode},
@@ -8,12 +9,17 @@ use crate::{
 };
 use eframe::egui::{text::CCursorRange, *};
 use std::collections::HashSet;
+use transfer::Clipboard;
 
 #[derive(Default)]
 pub struct Board {
     space: Option<KeyId>,
     home_id: Option<KeyId>,
-    selected: Option<KeyId>,
+    selected: HashSet<KeyId>,
+    marquee: Option<(Pos2, HashSet<KeyId>)>,
+    clipboard: Option<Clipboard>,
+    pub drop_target: Option<KeyId>,
+    pub transfer_error: Option<String>,
     editing: Option<KeyId>,
     raw: HashSet<KeyId>,
     add_at: [f32; 2],
@@ -27,6 +33,8 @@ struct Drag {
 }
 enum Op {
     Add,
+    Copy(bool),
+    Paste(Pos2),
     Duplicate(KeyId),
     Delete(KeyId),
     Size(KeyId, Sizing),
@@ -45,6 +53,12 @@ fn menu(ui: &mut Ui, id: KeyId, current: Sizing, op: &mut Option<Op>) {
             }
         }
     });
+    for (name, cut) in [("Copy", false), ("Cut", true)] {
+        if ui.button(name).clicked() {
+            *op = Some(Op::Copy(cut));
+            ui.close_menu();
+        }
+    }
     if ui.button("Duplicate Node").clicked() {
         *op = Some(Op::Duplicate(id));
         ui.close_menu();
@@ -64,18 +78,22 @@ impl Board {
         self.raw.contains(&id)
     }
     pub fn active(&self) -> bool {
-        self.selected.is_some() || self.editing.is_some()
+        !self.selected.is_empty()
+            || self.cutting()
+            || self.marquee.is_some()
+            || self.editing.is_some()
     }
     pub fn clear(&mut self) {
         self.editing = None;
-        self.selected = None;
+        self.selected.clear();
+        self.marquee = None;
         self.dragging = None;
     }
 
     fn toggle_raw(&mut self, ctx: &Context, id: KeyId) {
         if !self.raw.remove(&id) {
             self.raw.insert(id);
-            self.selected = Some(id);
+            self.selected = HashSet::from([id]);
             self.editing = Some(id);
             ctx.memory_mut(|m| m.request_focus(Id::new(("markdown", id))));
         }
@@ -201,7 +219,11 @@ impl Board {
         let origin = view.origin(area);
         let mut op = None;
         let mut changed = false;
-        let bg = ui.interact(area, ui.id().with(("canvas", space)), Sense::click());
+        let bg = ui.interact(
+            area,
+            ui.id().with(("canvas", space)),
+            Sense::click_and_drag(),
+        );
         if bg.secondary_clicked()
             && let Some(pt) = bg.interact_pointer_pos()
         {
@@ -217,30 +239,93 @@ impl Board {
                     ui.close_menu();
                 }
             });
+            if ui
+                .add_enabled(self.clipboard.is_some(), Button::new("Paste"))
+                .clicked()
+            {
+                op = Some(Op::Paste(self.add_at.into()));
+                ui.close_menu();
+            }
         });
-        if enabled
-            && let Some(id) = self.selected
-            && self.editing.is_none()
-            && !ctx.wants_keyboard_input()
-        {
-            if ui.input(|i| i.key_pressed(Key::Delete)) {
-                op = Some(Op::Delete(id));
-            }
-            if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::D)) {
-                op = Some(Op::Duplicate(id));
-            }
-        }
         let index = project
             .data
             .spaces
             .iter()
             .position(|s| s.id == space)
             .unwrap();
+        let nodes = &project.data.spaces[index].content.texts;
+        if enabled
+            && self.editing.is_none()
+            && !ctx.wants_keyboard_input()
+            && self.dragging.is_none()
+        {
+            if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::A)) {
+                self.selected = nodes.iter().map(|n| n.id).collect();
+            }
+            if let Some(&id) = self.selected.iter().next() {
+                if ui.input(|i| i.key_pressed(Key::Delete)) {
+                    op = Some(Op::Delete(id));
+                }
+                if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::D)) {
+                    op = Some(Op::Duplicate(id));
+                }
+                if ui.input(|i| i.events.contains(&Event::Copy)) {
+                    op = Some(Op::Copy(false));
+                }
+                if ui.input(|i| i.events.contains(&Event::Cut)) {
+                    op = Some(Op::Copy(true));
+                }
+            }
+            if self.clipboard.is_some()
+                && ui.input(|i| {
+                    i.events
+                        .iter()
+                        .any(|e| matches!(e, Event::Paste(text) if text==transfer::MARKER))
+                })
+            {
+                let at = ui
+                    .input(|i| i.pointer.hover_pos())
+                    .filter(|p| area.contains(*p))
+                    .unwrap_or(area.center());
+                op = Some(Op::Paste(((at - origin) / z).to_pos2()));
+            }
+        }
+        if enabled
+            && bg.drag_started_by(PointerButton::Primary)
+            && let Some(start) = ui.input(|i| i.pointer.press_origin())
+        {
+            let base = if ui.input(|i| i.modifiers.shift) {
+                self.selected.clone()
+            } else {
+                HashSet::new()
+            };
+            self.clear();
+            self.marquee = Some((start, base));
+        }
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        let selection_rect = self
+            .marquee
+            .as_ref()
+            .zip(pointer)
+            .map(|((start, base), pt)| {
+                self.selected.clone_from(base);
+                Rect::from_two_pos(*start, area.clamp(pt))
+            });
+        let moving = self.moving();
+        let delta = self
+            .dragging
+            .as_ref()
+            .zip(pointer)
+            .filter(|_| moving)
+            .map_or(Vec2::ZERO, |(d, p)| p - d.press);
         let count = project.data.spaces[index].content.texts.len();
         for n in 0..count {
             let node = &project.data.spaces[index].content.texts[n];
             let id = node.id;
-            let pos = origin + Vec2::from(node.position) * z;
+            let mut pos = origin + Vec2::from(node.position) * z;
+            if self.selected.contains(&id) {
+                pos += delta;
+            }
             if self.editing != Some(id)
                 && self.dragging.as_ref().is_none_or(|d| d.id != id)
                 && (pos.x > area.right() + 5.
@@ -267,7 +352,46 @@ impl Board {
                 continue;
             }
             let source = &mut project.documents.get_mut(&id).unwrap().text;
-            changed |= self.draw_node(ui, area, z, pos, node, source, &mut op, enabled);
+            changed |= self.draw_node(
+                ui,
+                area,
+                z,
+                pos,
+                node,
+                source,
+                &mut op,
+                enabled,
+                selection_rect,
+            );
+        }
+        if let Some(r) = selection_rect {
+            ui.painter().with_clip_rect(area).rect(
+                r,
+                0.,
+                ACCENT.gamma_multiply(0.14),
+                Stroke::new(1_f32, ACCENT),
+                StrokeKind::Inside,
+            );
+            if !ui.input(|i| i.pointer.primary_down()) {
+                self.marquee = None;
+            }
+        }
+        if moving {
+            ctx.set_cursor_icon(CursorIcon::Grabbing);
+            if !ui.input(|i| i.pointer.primary_down()) {
+                if pointer.is_some_and(|p| area.contains(p))
+                    && ui.input(|i| i.pointer.primary_released())
+                {
+                    for node in &mut project.data.spaces[index].content.texts {
+                        if self.selected.contains(&node.id) {
+                            node.position = (Vec2::from(node.position) + delta / z).into();
+                        }
+                    }
+                    changed = true;
+                }
+                self.dragging = None;
+            }
+            ctx.request_repaint();
         }
         if let Some(id) = self.editing
             && enabled
@@ -285,27 +409,26 @@ impl Board {
                     let id = node.id;
                     nodes.push(node);
                     project.new_text(id, String::new());
-                    self.selected = Some(id);
+                    self.selected = HashSet::from([id]);
                     self.editing = Some(id);
                 }
+                Op::Copy(cut) => {
+                    self.capture(&ctx, project, space, cut);
+                    return changed;
+                }
+                Op::Paste(at) => return self.paste(&ctx, project, space, at) || changed,
                 Op::Duplicate(id) => {
-                    if let Some(b) = nodes.iter().find(|b| b.id == id)
-                        && let Some(doc) = project.documents.get(&id)
-                    {
-                        let mut copy = b.clone();
-                        let content = doc.text.clone();
-                        copy.id = KeyId::new_v4();
-                        copy.position = copy.position.map(|p| p + 28.);
-                        self.selected = Some(copy.id);
-                        self.editing = None;
-                        nodes.push(copy);
-                        project.new_text(self.selected.unwrap(), content);
-                    }
+                    self.include(id);
+                    return self.duplicate(&ctx, project, space) || changed;
                 }
                 Op::Delete(id) => {
-                    nodes.retain(|b| b.id != id);
-                    project.documents.remove(&id);
-                    self.raw.remove(&id);
+                    self.include(id);
+                    nodes.retain(|b| !self.selected.contains(&b.id));
+                    for id in &self.selected {
+                        project.documents.remove(id);
+                        self.raw.remove(id);
+                    }
+                    self.cancel_cut();
                     self.clear();
                 }
                 Op::Size(id, mode) => {
@@ -385,16 +508,21 @@ impl Board {
         source: &mut String,
         op: &mut Option<Op>,
         enabled: bool,
+        selection_rect: Option<Rect>,
     ) -> bool {
         let ctx = ui.ctx().clone();
         let id = b.id;
         let mut editing = self.editing == Some(id);
-        let mut selected = self.selected == Some(id);
+
         let mut changed = false;
         let (layout, size, inset) = self.measure(ui.ctx(), b, source, z);
         let pad = inset.x;
         let raw = layout.raw;
         let r = Rect::from_min_size(pos, size);
+        if selection_rect.is_some_and(|rect| rect.contains_rect(r)) {
+            self.selected.insert(id);
+        }
+        let mut selected = self.selected.contains(&id);
         let header = rect(
             r.min + vec2(2., 2.),
             (r.width() - 4.).max(0.),
@@ -468,10 +596,19 @@ impl Board {
                 || resp.secondary_clicked()
                 || resp.drag_started_by(PointerButton::Primary)
             {
-                self.selected = Some(id);
-                selected = true;
+                if resp.clicked() && ui.input(|i| i.modifiers.shift) && !ctrl {
+                    if !self.selected.remove(&id) {
+                        self.selected.insert(id);
+                    }
+                } else if resp.clicked() || (resp.drag_started() && edges(pt) != Vec2::ZERO) {
+                    self.selected = HashSet::from([id]);
+                } else {
+                    self.include(id);
+                }
+                selected = self.selected.contains(&id);
+                ctx.request_repaint();
                 self.editing = None;
-                if resp.clicked() && editable {
+                if resp.clicked() && editable && !ui.input(|i| i.modifiers.shift) {
                     editing = true;
                     self.editing = Some(id);
                     layout.place_cursor(&ctx, pt - r.min - inset);
@@ -479,6 +616,7 @@ impl Board {
                 }
             }
             if resp.drag_started_by(PointerButton::Primary) {
+                ctx.request_repaint();
                 self.dragging = Some(Drag {
                     id,
                     press: pt,
@@ -488,29 +626,25 @@ impl Board {
             }
             if let Some(d) = &self.dragging
                 && d.id == id
+                && d.edge != Vec2::ZERO
             {
                 if let Some(at) = resp.interact_pointer_pos() {
                     let delta = at - d.press;
                     let mut next = d.bounds;
-                    if d.edge == Vec2::ZERO {
-                        next = next.translate(delta);
-                        ctx.set_cursor_icon(CursorIcon::Grabbing);
-                    } else {
-                        for k in 0..2 {
-                            let min = [190., 64.][k] * z;
-                            if d.edge[k] < 0. {
-                                next.min[k] = (next.min[k] + delta[k]).min(next.max[k] - min);
-                            }
-                            if d.edge[k] > 0. {
-                                next.max[k] = (next.max[k] + delta[k]).max(next.min[k] + min);
-                            }
+                    for k in 0..2 {
+                        let min = [190., 64.][k] * z;
+                        if d.edge[k] < 0. {
+                            next.min[k] = (next.min[k] + delta[k]).min(next.max[k] - min);
                         }
-                        b.size = (next.size() / z).into();
-                        if d.edge.y != 0. {
-                            b.sizing = Sizing::Fixed;
-                        } else if b.sizing == Sizing::Auto {
-                            b.sizing = Sizing::AutoHeight;
+                        if d.edge[k] > 0. {
+                            next.max[k] = (next.max[k] + delta[k]).max(next.min[k] + min);
                         }
+                    }
+                    b.size = (next.size() / z).into();
+                    if d.edge.y != 0. {
+                        b.sizing = Sizing::Fixed;
+                    } else if b.sizing == Sizing::Auto {
+                        b.sizing = Sizing::AutoHeight;
                     }
                     b.position = (Vec2::from(b.position) + (next.min - r.min) / z).into();
                 }
@@ -545,6 +679,9 @@ impl Board {
         changed |= layout.draw(ui, area, inner, source, enabled, editing);
         if (hover || editing) && header.intersects(area) {
             self.header(ui, header, id, b.sizing, op);
+        }
+        if self.is_cut(id) {
+            p.rect_filled(r, RADIUS_CONTROL, Color32::from_black_alpha(155));
         }
         changed
     }
@@ -606,7 +743,10 @@ impl Board {
                     1 => {
                         self.toggle_raw(ui.ctx(), id);
                     }
-                    _ => *op = Some(Op::Delete(id)),
+                    _ => {
+                        self.selected = HashSet::from([id]);
+                        *op = Some(Op::Delete(id));
+                    }
                 }
             }
         }

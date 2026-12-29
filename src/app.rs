@@ -14,7 +14,7 @@ fn write_profile(path: &Path, value: &impl serde::Serialize) -> std::io::Result<
     Ok(())
 }
 use crate::{
-    model::{Architecture, Id as SpaceId},
+    model::{Architecture, Id as SpaceId, SpaceDrop},
     render::*,
     storage::Project,
     ui::*,
@@ -72,6 +72,7 @@ struct Editor {
     pending_delete: Option<(SpaceId, usize)>,
     selected: Option<SpaceId>,
     closed: HashSet<SpaceId>,
+    space_drag: Option<(SpaceId, HashSet<SpaceId>)>,
     edit: Option<Edit>,
     error: String,
     dirty: bool,
@@ -82,6 +83,7 @@ enum Action {
     Rename(SpaceId),
     Delete(SpaceId),
     Toggle(SpaceId),
+    Move(SpaceId, SpaceDrop),
 }
 fn choose(title: &str) -> Option<String> {
     rfd::FileDialog::new()
@@ -158,6 +160,15 @@ impl Editor {
                 });
             }
             Action::Select(id) => self.selected = id,
+            Action::Move(id, destination) => {
+                let changed = p.data.move_space(id, destination);
+                if let SpaceDrop::Inside(parent) = destination {
+                    self.closed.remove(&parent);
+                }
+                if changed {
+                    self.save();
+                }
+            }
             Action::Toggle(id) => {
                 if !self.closed.remove(&id) {
                     self.closed.insert(id);
@@ -500,6 +511,37 @@ impl Editor {
         }
         let tree = Rect::from_min_max(pos2(12., 334. - offset), pos2(258., side.bottom() - 8.));
         let rows = data.rows(&self.closed);
+        let mut destination = None;
+        if self.space_drag.is_some()
+            && ui.input(|i| {
+                i.pointer
+                    .interact_pos()
+                    .is_some_and(|pt| heading.rect.contains(pt))
+            })
+        {
+            destination = Some(SpaceDrop::Root);
+            p.rect_stroke(
+                heading.rect,
+                RADIUS_TREE,
+                Stroke::new(1_f32, ACCENT),
+                StrokeKind::Inside,
+            );
+            text(
+                &p,
+                pos2(99., 305. - offset),
+                "Move to root",
+                FONT_LABEL,
+                ACCENT,
+            );
+        }
+        let pointer = ui
+            .input(|i| i.pointer.interact_pos())
+            .filter(|p| tree.contains(*p));
+        let can_drag =
+            self.pending_delete.is_none() && self.settings.is_none() && self.edit.is_none();
+        if !can_drag || ui.input(|i| !i.focused) {
+            self.space_drag = None;
+        }
         let mut end_edit = None;
         let escape = ui.input(|i| i.key_pressed(Key::Escape));
         ui.scope_builder(UiBuilder::new().max_rect(tree), |ui| {
@@ -507,8 +549,10 @@ impl Editor {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    let mut bottom = tree.top();
                     for (s, depth, children) in rows {
                         let (_, r) = ui.allocate_space(vec2(ui.available_width(), ROW_HEIGHT));
+                        bottom = r.bottom();
                         if !ui.is_rect_visible(r)
                             && !self.edit.as_ref().is_some_and(|e| e.id == s.id)
                         {
@@ -517,6 +561,46 @@ impl Editor {
                         let paint = ui.painter().clone();
                         let x = r.left() + 8. + (depth.min(6) * 19) as f32;
                         let y = r.center().y;
+                        if let Some((source, branch)) = &self.space_drag {
+                            if *source == s.id {
+                                paint.rect_filled(r, RADIUS_TREE, SURFACE_SELECTED);
+                            }
+                            if let Some(pt) =
+                                pointer.filter(|p| r.intersect(ui.clip_rect()).contains(*p))
+                                && !branch.contains(&s.id)
+                            {
+                                let edge = ROW_HEIGHT * 0.25;
+                                destination =
+                                    Some(if pt.y < r.top() + edge || pt.y > r.bottom() - edge {
+                                        let before = pt.y < y;
+                                        let line = if before {
+                                            r.top() + 1.
+                                        } else {
+                                            r.bottom() - 1.
+                                        };
+                                        paint.hline(
+                                            x..=r.right(),
+                                            line,
+                                            Stroke::new(2_f32, ACCENT),
+                                        );
+                                        paint.circle_filled(pos2(x, line), 3., ACCENT);
+                                        if before {
+                                            SpaceDrop::Before(s.id)
+                                        } else {
+                                            SpaceDrop::After(s.id)
+                                        }
+                                    } else {
+                                        paint.rect(
+                                            r,
+                                            RADIUS_TREE,
+                                            SURFACE_SELECTED,
+                                            Stroke::new(1_f32, ACCENT),
+                                            StrokeKind::Inside,
+                                        );
+                                        SpaceDrop::Inside(s.id)
+                                    });
+                            }
+                        }
                         if children {
                             let toggle =
                                 hit(ui, rect(pos2(x - 5., y - 16.), 21., 32.), ("toggle", s.id));
@@ -536,6 +620,23 @@ impl Editor {
                             );
                         }
                         let active = selected == Some(s.id);
+                        if !active
+                            && self.board.moving()
+                            && ui.input(|i| {
+                                i.pointer
+                                    .interact_pos()
+                                    .is_some_and(|p| r.intersect(ui.clip_rect()).contains(p))
+                            })
+                        {
+                            self.board.drop_target = Some(s.id);
+                            paint.rect(
+                                r,
+                                RADIUS_TREE,
+                                SURFACE_SELECTED,
+                                Stroke::new(1_f32, ACCENT),
+                                StrokeKind::Inside,
+                            );
+                        }
                         if active {
                             paint.rect(
                                 r,
@@ -591,7 +692,17 @@ impl Editor {
                             if children {
                                 row.min.x = x + 16.
                             }
-                            let resp = hit(ui, row, ("row", s.id));
+                            let resp = ui
+                                .interact(
+                                    row,
+                                    ui.make_persistent_id(("row", s.id)),
+                                    Sense::click_and_drag(),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand);
+                            if can_drag && resp.drag_started_by(PointerButton::Primary) {
+                                self.space_drag = Some((s.id, data.branch(s.id)));
+                                ui.ctx().request_repaint();
+                            }
                             if resp.hovered() && ui.input(|i| i.modifiers.ctrl) {
                                 paint.rect_filled(label, 5, edit_highlight());
                                 ui.ctx().set_cursor_icon(CursorIcon::Text);
@@ -614,6 +725,31 @@ impl Editor {
                             resp.on_hover_text(&s.name);
                         }
                     }
+                    if self.space_drag.is_some()
+                        && let Some(pt) = pointer
+                    {
+                        if pt.y >= bottom {
+                            destination = Some(SpaceDrop::Root);
+                            ui.painter().hline(
+                                tree.x_range(),
+                                bottom + 1.,
+                                Stroke::new(2_f32, ACCENT),
+                            );
+                            text(
+                                ui.painter(),
+                                pos2(tree.left() + 8., bottom + 18.),
+                                "Move to root",
+                                FONT_LABEL,
+                                ACCENT,
+                            );
+                        }
+                        let speed = (tree.top() + 22. - pt.y).max(0.)
+                            - (pt.y - tree.bottom() + 22.).max(0.);
+                        if speed != 0. {
+                            ui.scroll_with_delta(vec2(0., speed));
+                            ui.ctx().request_repaint();
+                        }
+                    }
                     let rest = ui.available_rect_before_wrap().intersect(tree);
                     if rest.height() > 1. {
                         let bg = hit(ui, rest, "empty");
@@ -630,6 +766,22 @@ impl Editor {
                     }
                 });
         });
+        if let Some((id, _)) = &self.space_drag {
+            ui.ctx().set_cursor_icon(if destination.is_some() {
+                CursorIcon::Grabbing
+            } else {
+                CursorIcon::NotAllowed
+            });
+            if ui.input(|i| !i.pointer.primary_down()) {
+                if let Some(target) = destination
+                    && ui.input(|i| i.pointer.primary_released())
+                {
+                    action = Some(Action::Move(*id, target));
+                }
+                self.space_drag = None;
+                ui.ctx().request_repaint();
+            }
+        }
         if let Some(cancel) = end_edit {
             self.finish(cancel)
         }
@@ -711,8 +863,13 @@ impl Editor {
             && self.edit.is_none()
             && self.form.is_none()
         {
-            if self.board.active() {
+            if self.space_drag.is_some() {
                 if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                    self.space_drag = None;
+                }
+            } else if self.board.active() {
+                if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                    self.board.cancel_cut();
                     self.board.clear();
                 }
             } else if ctx.input(|i| i.key_pressed(Key::F2)) {
@@ -741,6 +898,7 @@ impl Editor {
                 }
             } else {
                 background(&p, b);
+                self.board.drop_target = None;
                 self.sidebar(ui, Rect::from_min_max(b.min, pos2(SIDE, canvas.bottom())));
                 p.hline(canvas.x_range(), HEADER, Stroke::new(1_f32, LINE_DIVIDER));
                 let home = hit(ui, rect(pos2(SIDE + 12., 8.), 32., 32.), "workspace_home")
@@ -838,7 +996,7 @@ impl Editor {
                     let view = self.cameras.frame(ctx, self.selected, canvas, enabled);
                     view.grid(&p, canvas);
                     let project = self.project.as_mut().unwrap();
-                    let changed = ui
+                    let mut changed = ui
                         .scope_builder(UiBuilder::new().max_rect(canvas), |ui| {
                             ui.set_clip_rect(canvas);
                             let enabled = enabled && self.edit.is_none();
@@ -894,6 +1052,25 @@ impl Editor {
                             self.cameras.fit(space, canvas, bounds);
                             ctx.request_repaint();
                         }
+                    }
+                    if enabled
+                        && let Some(target) = self.board.drop_target
+                        && ctx.input(|i| i.pointer.primary_released())
+                    {
+                        let dest = self.cameras.saved(target);
+                        let center =
+                            ((canvas.center() - dest.origin(canvas)) / dest.zoom).to_pos2();
+                        match self.board.drop_on(ctx, project, target, center) {
+                            Ok(bounds) => {
+                                self.selected = Some(target);
+                                self.cameras.focus(target, canvas, bounds);
+                                changed = true;
+                            }
+                            Err(e) => self.error = e,
+                        }
+                    }
+                    if let Some(e) = self.board.transfer_error.take() {
+                        self.error = e;
                     }
                     if changed {
                         self.pending_text = Some(ctx.input(|i| i.time) + 0.4);
@@ -1077,6 +1254,214 @@ mod tests {
         );
     }
 
+    #[test]
+    fn explorer_drag_branch() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let dir = tempfile::tempdir().unwrap();
+        let assets = tempfile::tempdir().unwrap();
+        let mut p = Project::create("Test", dir.path(), assets.path(), Architecture::Ecs).unwrap();
+        let first = p.data.create(None);
+        let second = p.data.create(None);
+        let child = p.data.create(Some(second));
+        p.save().unwrap();
+        let mut e = Editor {
+            selected: Some(child),
+            project: Some(p),
+            ..Default::default()
+        };
+        let mut drag = |from: f32, to: f32| {
+            let start = pos2(105., from);
+            let end = pos2(105., to);
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            for events in [
+                vec![],
+                vec![Event::PointerMoved(start)],
+                vec![button(start, true)],
+                vec![Event::PointerMoved(end)],
+                vec![button(end, false)],
+            ] {
+                let input = RawInput {
+                    screen_rect: Some(rect(Pos2::ZERO, 1280., 820.)),
+                    events,
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| e.draw(ctx));
+            }
+            assert_eq!(e.selected, Some(child));
+            Project::open(dir.path()).unwrap().data
+        };
+        let row = 209. + ROW_HEIGHT * 0.5;
+        let w = drag(row + ROW_HEIGHT, row);
+        assert_eq!(w.get(second).unwrap().parent, Some(first));
+        let w = drag(row, row + 2. * ROW_HEIGHT);
+        assert_eq!(w.get(first).unwrap().parent, None);
+        let w = drag(row + ROW_HEIGHT, 550.);
+        assert_eq!(w.get(second).unwrap().parent, None);
+        let w = drag(row + ROW_HEIGHT, 212.);
+        assert_eq!(w.spaces[0].id, second);
+        assert_eq!(w.get(child).unwrap().parent, Some(second));
+    }
+    #[test]
+    fn node_group_transfer() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let d = tempfile::tempdir().unwrap();
+        let a = tempfile::tempdir().unwrap();
+        let mut p = Project::create("Test", d.path(), a.path(), Architecture::Ecs).unwrap();
+        let space = p.data.create(None);
+        let b = crate::model::TextNode::new([130., 152.]);
+        let id = b.id;
+        p.data.spaces[0].content.texts.push(b);
+        p.new_text(id, "Sample".into());
+        let second = crate::model::TextNode::new([130., 272.]);
+        let id2 = second.id;
+        p.data.spaces[0].content.texts.push(second);
+        p.new_text(id2, "Second".into());
+        let target = p.data.create(None);
+        p.save().unwrap();
+        let mut e = Editor {
+            project: Some(p),
+            selected: Some(space),
+            ..Default::default()
+        };
+        let frame = |e: &mut Editor, events: Vec<Event>, modifiers| {
+            let input = RawInput {
+                screen_rect: Some(rect(Pos2::ZERO, 1280., 820.)),
+                events,
+                modifiers,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| e.draw(ctx));
+        };
+        let click = |e: &mut Editor, pos, modifiers| {
+            frame(e, vec![Event::PointerMoved(pos)], modifiers);
+            for pressed in [true, false] {
+                frame(
+                    e,
+                    vec![Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers,
+                    }],
+                    modifiers,
+                );
+            }
+        };
+        let key = |key, modifiers| Event::Key {
+            key,
+            modifiers,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+        };
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        frame(&mut e, vec![], plain);
+
+        let drag = |e: &mut Editor, from: Pos2, to: Pos2| {
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: plain,
+            };
+            frame(e, vec![Event::PointerMoved(from)], plain);
+            frame(e, vec![button(from, true)], plain);
+            frame(e, vec![Event::PointerMoved(to)], plain);
+            frame(e, vec![button(to, false)], plain);
+        };
+        drag(&mut e, pos2(350., 190.), pos2(830., 385.));
+        frame(&mut e, vec![Event::Copy], ctrl);
+        frame(
+            &mut e,
+            vec![Event::Paste("OSNOVA node selection".into())],
+            ctrl,
+        );
+        let nodes = &e.project.as_ref().unwrap().data.spaces[0].content.texts;
+        assert_eq!(nodes.len(), 3);
+        let copy = nodes[2].id;
+        assert_ne!(copy, id);
+        assert_eq!(
+            e.project.as_mut().unwrap().read_text(copy).unwrap(),
+            "Sample"
+        );
+        frame(&mut e, vec![key(Key::Delete, plain)], plain);
+        click(&mut e, pos2(500., 270.), plain);
+        click(&mut e, pos2(500., 390.), Modifiers::SHIFT);
+        drag(&mut e, pos2(500., 270.), pos2(510., 280.));
+        let nodes = &e.project.as_ref().unwrap().data.spaces[0].content.texts;
+        assert_eq!(nodes[0].position, [140., 162.]);
+        assert_eq!(nodes[1].position, [140., 282.]);
+        frame(&mut e, vec![Event::Cut], ctrl);
+        frame(&mut e, vec![key(Key::Escape, plain)], plain);
+        assert_eq!(
+            e.project.as_ref().unwrap().data.spaces[0]
+                .content
+                .texts
+                .len(),
+            2
+        );
+        frame(
+            &mut e,
+            vec![Event::Paste("OSNOVA node selection".into())],
+            ctrl,
+        );
+        assert_eq!(
+            e.project.as_ref().unwrap().data.spaces[0].content.texts[0].position,
+            [140., 162.]
+        );
+        frame(&mut e, vec![key(Key::A, ctrl)], ctrl);
+        frame(&mut e, vec![Event::Copy], ctrl);
+        click(&mut e, pos2(105., 225. + ROW_HEIGHT), plain);
+        frame(
+            &mut e,
+            vec![Event::Paste("OSNOVA node selection".into())],
+            ctrl,
+        );
+        let copied = &e.project.as_ref().unwrap().data.spaces[1].content.texts;
+        assert_eq!(copied.len(), 2);
+        assert_ne!(copied[1].id, id2);
+        assert_eq!(copied[1].position[1] - copied[0].position[1], 120.);
+        frame(&mut e, vec![key(Key::Delete, plain)], plain);
+        click(&mut e, pos2(105., 225.), plain);
+        frame(&mut e, vec![key(Key::A, ctrl)], ctrl);
+        frame(&mut e, vec![Event::Cut], ctrl);
+        click(&mut e, pos2(105., 225. + ROW_HEIGHT), plain);
+        assert_eq!(e.selected, Some(target));
+        frame(&mut e, vec![Event::PointerMoved(pos2(700., 410.))], plain);
+        frame(
+            &mut e,
+            vec![Event::Paste("OSNOVA node selection".into())],
+            ctrl,
+        );
+        let p = e.project.as_mut().unwrap();
+        assert!(p.data.spaces[0].content.texts.is_empty());
+        assert_eq!(p.data.spaces[1].content.texts[1].id, id2);
+        p.save().unwrap();
+        drag(&mut e, pos2(700., 350.), pos2(105., 225.));
+        assert_eq!(e.selected, Some(space));
+        e.save();
+        let mut saved = Project::open(d.path()).unwrap();
+        assert!(saved.data.spaces[1].content.texts.is_empty());
+        assert_eq!(saved.data.spaces[0].content.texts[0].id, id);
+        assert_eq!(saved.read_text(id2).unwrap(), "Second");
+        let from = d.path().join(format!("spaces/{space}.json"));
+        let dest = d.path().join(format!("spaces/{target}.json"));
+        let original = std::fs::read(&from).unwrap();
+        let moved = std::mem::take(&mut saved.data.spaces[0].content.texts);
+        saved.data.spaces[1].content.texts = moved;
+        std::fs::write(&dest, "external").unwrap();
+        assert!(saved.save().is_err());
+        assert_eq!(std::fs::read(&from).unwrap(), original);
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "external");
+    }
     #[test]
     fn text_node_markdown_interaction() {
         let ctx = Context::default();

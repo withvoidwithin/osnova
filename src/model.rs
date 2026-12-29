@@ -69,6 +69,14 @@ pub struct Workspace {
     #[serde(flatten)]
     extra: Extra,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpaceDrop {
+    Before(Id),
+    After(Id),
+    Inside(Id),
+    Root,
+}
+
 impl Workspace {
     pub fn new(name: String, assets: Vec<AssetRoot>, architecture: Architecture) -> Self {
         Self {
@@ -155,6 +163,56 @@ impl Workspace {
             }
         }
         ids
+    }
+    pub fn move_space(&mut self, id: Id, destination: SpaceDrop) -> bool {
+        let Some(source) = self.get(id) else {
+            return false;
+        };
+        let branch = self.branch(id);
+        let (parent, anchor) = match destination {
+            SpaceDrop::Root => (None, None),
+            SpaceDrop::Inside(target)
+                if !branch.contains(&target) && self.get(target).is_some() =>
+            {
+                (Some(target), None)
+            }
+            SpaceDrop::Before(target) | SpaceDrop::After(target) if !branch.contains(&target) => {
+                let Some(row) = self.get(target) else {
+                    return false;
+                };
+                (row.parent, Some(target))
+            }
+            _ => return false,
+        };
+        // Compare sibling positions before touching the manifest. Descendants need
+        // not be adjacent to their parent in a valid Format 1 workspace.
+        if source.parent == parent {
+            let mut siblings = self
+                .spaces
+                .iter()
+                .filter(|s| s.parent == parent)
+                .map(|s| s.id);
+            let previous = siblings.by_ref().take_while(|&s| s != id).last();
+            let next = siblings.next();
+            if match destination {
+                SpaceDrop::Before(target) => next == Some(target),
+                SpaceDrop::After(target) => previous == Some(target),
+                _ => next.is_none(),
+            } {
+                return false;
+            }
+        }
+        let (mut moved, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.spaces)
+            .into_iter()
+            .partition(|s| branch.contains(&s.id));
+        moved[0].parent = parent;
+        let index = anchor.map_or(rest.len(), |target| {
+            rest.iter().position(|s| s.id == target).unwrap()
+                + usize::from(matches!(destination, SpaceDrop::After(_)))
+        });
+        rest.splice(index..index, moved);
+        self.spaces = rest;
+        true
     }
     pub fn remove_branch(&mut self, root: Id) -> HashSet<Id> {
         let ids = self.branch(root);

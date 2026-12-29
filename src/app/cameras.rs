@@ -46,6 +46,18 @@ impl Cameras {
         }
         camera.view
     }
+    pub fn saved(&self, id: SpaceId) -> View {
+        self.views
+            .get(&id)
+            .copied()
+            .filter(View::valid)
+            .unwrap_or_default()
+    }
+    pub fn focus(&mut self, id: SpaceId, area: Rect, bounds: Rect) {
+        let mut camera = Camera::new(self.saved(id));
+        camera.focus(View::fit(area, bounds));
+        self.active = Some((id, camera));
+    }
     pub fn fit(&mut self, id: SpaceId, area: Rect, bounds: Rect) {
         let view = View::fit(area, bounds);
         self.active = Some((id, Camera::new(view)));

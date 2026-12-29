@@ -1,6 +1,6 @@
 # OSNOVA Format 1
 
-Editor version 0.0.3. All documents use UTF-8. A design folder contains exactly one `.osnova` file. Its initial name matches the workspace name. The file name and the display name can then change independently. The experimental `osnova.json` is outside this format even if it uses the same version marker. No migration is provided.
+Editor version 0.0.4. All documents use UTF-8. A design folder contains exactly one `.osnova` file. Its initial name matches the workspace name. The file name and the display name can then change independently. The experimental `osnova.json` is outside this format even if it uses the same version marker. No migration is provided.
 
 ## Workspace layout
 
@@ -13,7 +13,7 @@ Editor version 0.0.3. All documents use UTF-8. A design folder contains exactly 
 | `.osnova/local.json` | Local JSON map from directory UUIDs to absolute paths. The file and individual entries are optional |
 | `.osnova/write.lock` | Editor write lock |
 
-Track the first four entries together in Git. Empty directories may be absent. Exclude the local folder from portable data. Original assets stay in place. In 0.0.3, directory mappings support configuration only. Media components do not yet reference them.
+Track the first four entries together in Git. Empty directories may be absent. Exclude the local folder from portable data. Original assets stay in place. In 0.0.4, directory mappings support configuration only. Media components do not yet reference them.
 
 ## Reading and writing
 

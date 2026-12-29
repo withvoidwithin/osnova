@@ -127,18 +127,18 @@ impl Editor {
             FONT_LABEL,
             ACCENT,
         );
-        text(&p, at(22., 64.), "Canvas Nodes", FONT_WORDMARK, WHITE);
+        text(&p, at(22., 64.), "Node Selection", FONT_WORDMARK, WHITE);
         text(
             &p,
             at(22., 100.),
-            "Right-click the canvas, choose Add Node,",
+            "Select and move nodes together.",
             FONT_ROW,
             DIM,
         );
         text(
             &p,
             at(22., 121.),
-            "then select Text to start writing.",
+            "Reorder spaces in Explorer.",
             FONT_ROW,
             DIM,
         );
@@ -434,20 +434,20 @@ impl Page {
                 );
                 for (title, details) in [
                     (
-                        "Text nodes",
-                        "Choose Add Node, then Text. Right-click a node to resize, duplicate or delete it.",
+                        "Select multiple nodes",
+                        "Drag from empty canvas to enclose nodes. Shift-click to toggle a node or press Ctrl+A to select all.",
                     ),
                     (
-                        "Format 1 compatibility",
-                        "Existing .osnova workspaces open without migration. Text nodes keep their IDs and Markdown files.",
+                        "Copy and move groups",
+                        "Use Ctrl+C or Ctrl+X, then Ctrl+V in any space in this workspace. Esc cancels a cut.",
                     ),
                     (
-                        "Editor theme",
-                        "Colors, typography and shared dimensions now come from assets/themes/dark.json at build time.",
+                        "Move nodes through Explorer",
+                        "Drop a selection on another space. The space opens with the camera focused on the group.",
                     ),
                     (
-                        "Source code",
-                        "The editor source and format specification are available from the GitHub repository on Welcome.",
+                        "Organize spaces",
+                        "Drag a branch to a row edge to reorder it, to the middle to nest it, or to the Explorer heading to move it to the root.",
                     ),
                 ] {
                     ui.add_space(12.);

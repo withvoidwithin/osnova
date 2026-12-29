@@ -62,6 +62,7 @@ impl View {
 
 pub struct Camera {
     pub view: View,
+    focus: Option<View>,
     target: f32,
     anchor: Vec2,
     drag: Option<Pos2>,
@@ -71,11 +72,29 @@ impl Camera {
         Self {
             view,
             target: view.zoom,
+            focus: None,
             anchor: Vec2::ZERO,
             drag: None,
         }
     }
+    pub fn focus(&mut self, view: View) {
+        self.focus = Some(view);
+    }
     fn advance(&mut self, dt: f32) -> bool {
+        if let Some(goal) = self.focus {
+            let delta = Vec2::from(goal.offset) - Vec2::from(self.view.offset);
+            let dz = goal.zoom - self.view.zoom;
+            if delta.length() < 0.25 && dz.abs() < 0.0001 {
+                self.view = goal;
+                self.focus = None;
+            } else {
+                let t = 1. - (-22. * dt.min(0.05)).exp();
+                self.view.offset = (Vec2::from(self.view.offset) + delta * t).into();
+                self.view.zoom += dz * t;
+            }
+            self.target = self.view.zoom;
+            return true;
+        }
         if self.target == self.view.zoom {
             return false;
         }
@@ -95,6 +114,9 @@ impl Camera {
         }
         ctx.input(|i| {
             if enabled {
+                if i.pointer.any_pressed() || i.raw_scroll_delta != Vec2::ZERO {
+                    self.focus = None;
+                }
                 for event in &i.events {
                     match *event {
                         Event::PointerButton {
@@ -140,7 +162,7 @@ impl Camera {
         if self.drag.is_some() {
             ctx.set_cursor_icon(CursorIcon::Grabbing);
         }
-        if self.target != self.view.zoom {
+        if self.focus.is_some() || self.target != self.view.zoom {
             ctx.request_repaint();
         }
         changed
