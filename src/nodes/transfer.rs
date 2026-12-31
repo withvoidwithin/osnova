@@ -1,8 +1,13 @@
 use super::*;
 pub(crate) const MARKER: &str = "OSNOVA node selection";
 
+#[derive(Clone)]
+pub(super) struct Selection {
+    texts: Vec<(TextNode, String)>,
+    images: Vec<crate::model::ImageNode>,
+}
 pub(super) enum Clipboard {
-    Copy(Vec<(TextNode, String)>),
+    Copy(Selection),
     Cut(KeyId, HashSet<KeyId>),
 }
 
@@ -37,6 +42,18 @@ fn free_center(center: Pos2, size: Vec2, obstacles: &[Rect]) -> Pos2 {
 }
 
 impl Board {
+    pub(super) fn translate_selection(&self, content: &mut crate::model::Content, offset: Vec2) {
+        for (id, pos) in content
+            .texts
+            .iter_mut()
+            .map(|n| (n.id, &mut n.position))
+            .chain(content.images.iter_mut().map(|n| (n.id, &mut n.position)))
+        {
+            if self.selected.contains(&id) {
+                *pos = (Vec2::from(*pos) + offset).into();
+            }
+        }
+    }
     pub fn moving(&self) -> bool {
         self.dragging.as_ref().is_some_and(|d| d.edge == Vec2::ZERO)
     }
@@ -61,7 +78,7 @@ impl Board {
         p: &mut Project,
         space: KeyId,
         ids: &HashSet<KeyId>,
-    ) -> Result<Vec<(TextNode, String)>, String> {
+    ) -> Result<Selection, String> {
         let nodes: Vec<_> = p
             .data
             .get(space)
@@ -72,16 +89,27 @@ impl Board {
             .filter(|n| ids.contains(&n.id))
             .cloned()
             .collect();
-        if nodes.is_empty() || nodes.len() != ids.len() {
+        let images: Vec<_> = p
+            .data
+            .get(space)
+            .unwrap()
+            .content
+            .images
+            .iter()
+            .filter(|n| ids.contains(&n.id))
+            .cloned()
+            .collect();
+        if ids.is_empty() || nodes.len() + images.len() != ids.len() {
             return Err("Selection no longer exists.".into());
         }
-        nodes
+        let texts = nodes
             .into_iter()
             .map(|n| {
                 let text = p.read_text(n.id)?.clone();
                 Ok((n, text))
             })
-            .collect()
+            .collect::<Result<_, String>>()?;
+        Ok(Selection { texts, images })
     }
     pub(super) fn capture(&mut self, ctx: &Context, p: &mut Project, space: KeyId, cut: bool) {
         match self.snapshot(p, space, &self.selected) {
@@ -98,47 +126,65 @@ impl Board {
             Err(e) => self.transfer_error = Some(e),
         }
     }
-    fn group(&self, ctx: &Context, items: &[(TextNode, String)]) -> Rect {
-        items.iter().fold(Rect::NOTHING, |r, (n, t)| {
-            r.union(Rect::from_min_size(
-                n.position.into(),
-                self.measure(ctx, n, t, 1.).1,
-            ))
-        })
+    fn group(&self, ctx: &Context, items: &Selection) -> Rect {
+        items.texts.iter().fold(
+            items
+                .images
+                .iter()
+                .map(super::image::bounds)
+                .fold(Rect::NOTHING, Rect::union),
+            |r, (n, t)| {
+                r.union(Rect::from_min_size(
+                    n.position.into(),
+                    self.measure(ctx, n, t, 1.).1,
+                ))
+            },
+        )
     }
     fn place(
         &mut self,
         p: &mut Project,
         target: KeyId,
-        items: Vec<(TextNode, String)>,
+        items: Selection,
         offset: Vec2,
         source: Option<KeyId>,
     ) {
         self.clear();
         self.space = Some(target);
-        self.selected = items.iter().map(|(n, _)| n.id).collect();
+        self.selected = items
+            .texts
+            .iter()
+            .map(|(n, _)| n.id)
+            .chain(items.images.iter().map(|n| n.id))
+            .collect();
         if let Some(from) = source {
             self.cancel_cut();
-            let nodes = &mut p
+            let content = &mut p
                 .data
                 .spaces
                 .iter_mut()
                 .find(|s| s.id == from)
                 .unwrap()
-                .content
-                .texts;
+                .content;
             if from == target {
-                for n in nodes.iter_mut().filter(|n| self.selected.contains(&n.id)) {
-                    n.position = (Vec2::from(n.position) + offset).into();
-                }
+                self.translate_selection(content, offset);
                 return;
             }
-            nodes.retain(|n| !self.selected.contains(&n.id));
+            content.texts.retain(|n| !self.selected.contains(&n.id));
+            content.images.retain(|n| !self.selected.contains(&n.id));
         } else {
             self.selected.clear();
         }
         let index = p.data.spaces.iter().position(|s| s.id == target).unwrap();
-        for (mut node, text) in items {
+        for mut node in items.images {
+            node.position = (Vec2::from(node.position) + offset).into();
+            if source.is_none() {
+                node.id = KeyId::new_v4();
+                self.selected.insert(node.id);
+            }
+            p.data.spaces[index].content.images.push(node);
+        }
+        for (mut node, text) in items.texts {
             node.position = (Vec2::from(node.position) + offset).into();
             if source.is_none() {
                 node.id = KeyId::new_v4();
@@ -179,6 +225,14 @@ impl Board {
             },
             None => return false,
         };
+        if items
+            .images
+            .iter()
+            .any(|n| !p.data.assets.iter().any(|root| root.id == n.root))
+        {
+            self.transfer_error = Some("The copied image directory is no longer connected.".into());
+            return false;
+        }
         let offset = at - self.group(ctx, &items).center();
         self.place(p, target, items, offset, source);
         ctx.request_repaint();
@@ -195,7 +249,15 @@ impl Board {
         let source = self.space.ok_or("Missing source space")?;
         let items = self.snapshot(p, source, &self.selected)?;
         let bounds = self.group(ctx, &items);
-        let mut obstacles = Vec::new();
+        let mut obstacles: Vec<_> = p
+            .data
+            .get(target)
+            .ok_or("Missing destination")?
+            .content
+            .images
+            .iter()
+            .map(super::image::bounds)
+            .collect();
         for n in p
             .data
             .get(target)
@@ -233,4 +295,58 @@ fn placement_avoids_occupied_center() {
             .all(|r| !r.intersects(Rect::from_center_size(at, size)))
     );
     assert_eq!(free_center(center, size, &[]), center);
+}
+
+#[cfg(test)]
+#[test]
+fn mixed_image_transfer_round_trip() {
+    use crate::model::{Architecture, ImageFit, ImageNode};
+    let d = tempfile::tempdir().unwrap();
+    let a = tempfile::tempdir().unwrap();
+    let mut p = Project::create("Test", d.path(), a.path(), Architecture::Ecs).unwrap();
+    let space = p.data.create(None);
+    let target = p.data.create(None);
+    let mut image = ImageNode::new(p.data.assets[0].id, "art.png".into(), [8., 9.], [100., 80.]);
+    let id = image.id;
+    assert!(
+        serde_json::to_value(&image)
+            .unwrap()
+            .get("image_style")
+            .is_none()
+    );
+    image.image_style.fit = ImageFit::Fill;
+    image.image_style.opacity = 0.4;
+    image.image_style.radii = [4., 0., 12., 16.];
+    image.image_style.crop = [0.1, 0., 0.9, 1.];
+    image.image_style.rotation = 45.;
+    let style = image.image_style;
+    let mut text = TextNode::new([50., 50.]);
+    text.sizing = Sizing::Fixed;
+    let tid = text.id;
+    p.new_text(tid, "Caption".into());
+    p.data.spaces[0].content.images.push(image);
+    p.data.spaces[0].content.texts.push(text);
+    let mut board = Board {
+        selected: HashSet::from([tid, id]),
+        space: Some(space),
+        ..Default::default()
+    };
+    let ctx = Context::default();
+    let _ = ctx.run(RawInput::default(), |ctx| {
+        assert!(board.duplicate(ctx, &mut p, space));
+        assert!(!board.selected.contains(&id));
+        assert_eq!(p.data.spaces[0].content.images[1].position, [36., 37.]);
+        board.selected = HashSet::from([tid, id]);
+        board.capture(ctx, &mut p, space, true);
+        assert!(board.paste(ctx, &mut p, target, pos2(120., 120.)));
+    });
+    p.save().unwrap();
+    let mut p = Project::open(&p.file).unwrap();
+    let placed = &p.data.get(target).unwrap().content.images[0];
+    assert_eq!(placed.id, id);
+    assert!(placed.image_style == style);
+    assert_eq!(p.data.get(space).unwrap().content.images.len(), 1);
+    assert_eq!(p.read_text(tid).unwrap(), "Caption");
+    p.data.spaces[0].content.images[0].image_style.crop = [0.9, 0., 0.1, 1.];
+    assert!(p.save().is_err());
 }

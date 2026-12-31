@@ -4,6 +4,14 @@ use crate::media::Media;
 use files::{Action, Entry, Index, Task};
 use std::{path::PathBuf, sync::mpsc};
 type Folder = (Option<SpaceId>, PathBuf);
+
+fn folder_ancestor(key: &Folder, selected: &Folder) -> bool {
+    key.0 == selected.0
+        && !(key.0.is_none() && key.1.as_os_str().is_empty())
+        && key.1 != selected.1
+        && selected.1.starts_with(&key.1)
+}
+
 const TYPES: [&str; 4] = ["PNG", "JPG", "WebP", "SVG"];
 struct Rename {
     entry: Entry,
@@ -61,6 +69,7 @@ pub(super) struct Browser {
     query: String,
     excluded: [bool; 4],
     visible: Vec<usize>,
+    scroll_to_selection: bool,
     selected: Option<usize>,
     list: bool,
     size: f32,
@@ -78,6 +87,28 @@ pub(super) fn preference(id: SpaceId) -> Option<PathBuf> {
     profile_path(&format!("asset-browser/{id}.json"))
 }
 impl Browser {
+    pub fn reveal_image(&mut self, root: SpaceId, path: &str) -> bool {
+        let Some((i, e)) = self
+            .index
+            .files
+            .iter()
+            .enumerate()
+            .find(|(_, e)| e.root == root && e.rel == std::path::Path::new(path))
+        else {
+            return false;
+        };
+        let key = (!self.merged).then_some(root);
+        self.folder = (key, e.rel.parent().map(PathBuf::from).unwrap_or_default());
+        self.folded
+            .retain(|(id, p)| *id != key || !e.rel.starts_with(p));
+        self.rebuild = true;
+        self.query.clear();
+        self.excluded[e.kind.unwrap()] = false;
+        self.selected = Some(i);
+        self.filter();
+        self.scroll_to_selection = true;
+        true
+    }
     pub fn chosen(&self) -> Option<crate::model::ImageNode> {
         let f = self.index.files.get(self.selected?)?;
         Some(f.node(self.sizes.get(&self.selected?).copied()))
@@ -263,7 +294,7 @@ impl Browser {
         }
         let mut next = None;
         let viewport = ui.max_rect();
-        ui.spacing_mut().item_spacing.y = 2.;
+        ui.spacing_mut().item_spacing.y = 0.;
         let mut scroll = ScrollArea::both().id_salt("folders");
         if let Some(edit) = &self.rename
             && edit.focus
@@ -274,10 +305,10 @@ impl Browser {
         {
             scroll = scroll.scroll_offset(vec2(
                 0.,
-                ((i + 1) as f32 * 28. - viewport.height() * 0.4).max(0.),
+                ((i + 1) as f32 * ROW_HEIGHT - viewport.height() * 0.4).max(0.),
             ));
         }
-        scroll.show_rows(ui, 26., self.rows.len() + 1, |ui, range| {
+        scroll.show_rows(ui, ROW_HEIGHT, self.rows.len() + 1, |ui, range| {
             for i in range {
                 let (key, sources, parent) = if i == 0 {
                     (Folder::default(), Vec::new(), false)
@@ -296,42 +327,32 @@ impl Browser {
                     .components()
                     .count()
                     .saturating_sub(self.merged as usize);
-                let indent = depth.min(6) as f32 * 10.;
+                let indent = tree_indent(depth, viewport.width().max(134.));
                 let offset = if i == 0 { 28. } else { indent + 41. };
                 let label = ui.painter().layout_no_wrap(name, font(12.), WHITE);
                 let width = viewport.width().max(offset + label.size().x + 16.);
-                let (_, content) = ui.allocate_space(vec2(width, 26.));
+                let (_, content) = ui.allocate_space(vec2(width, ROW_HEIGHT));
                 // Scroll the content horizontally while keeping the highlight inside the tree.
                 let r = rect(
                     pos2(viewport.left(), content.top()),
                     viewport.width() - 3.,
-                    26.,
+                    ROW_HEIGHT,
                 );
                 let row = hit(ui, r, ("asset_folder", &key));
-                let arrow = rect(content.min + vec2(indent, 2.), 20., 22.);
+                let arrow = rect(content.min + vec2(indent, 0.), 20., ROW_HEIGHT);
                 let toggle = parent
                     && row.contains_pointer()
                     && ui.input(|s| s.pointer.hover_pos().is_some_and(|p| arrow.contains(p)));
                 let hot = row.hovered();
                 let p = ui.painter();
-                if active || hot {
-                    p.rect_filled(
-                        r,
-                        RADIUS_COMPACT,
-                        if active {
-                            SURFACE_SELECTED
-                        } else {
-                            LIGHT_HOVER
-                        },
-                    );
-                }
-                if active {
-                    p.rect_filled(
-                        Rect::from_center_size(r.right_center() - vec2(7., 0.), vec2(3., 12.)),
-                        2,
-                        ACCENT,
-                    );
-                }
+                let (glyph_color, label_color) = tree_row(
+                    p,
+                    r,
+                    active,
+                    hot,
+                    folder_ancestor(&key, &self.folder),
+                    (depth > 0).then_some(content.left() + indent - 2.),
+                );
                 let closed = self.folded.contains(&key);
                 if parent {
                     icon(
@@ -352,13 +373,7 @@ impl Browser {
                     if i == 0 { "layers" } else { "folder" },
                     at - vec2(14., 0.),
                     15.,
-                    if active {
-                        ACCENT
-                    } else if hot {
-                        WHITE
-                    } else {
-                        DIM
-                    },
+                    glyph_color,
                 );
                 let editable = !key.1.as_os_str().is_empty() && sources.len() == 1;
                 let ctrl = editable && hot && !toggle && ui.input(|i| i.modifiers.ctrl);
@@ -375,17 +390,25 @@ impl Browser {
                         && key.0.is_none_or(|id| id == edit.entry.root)
                 }) {
                     let left = at.x.min(r.right() - 84.).max(r.left());
-                    edit.field(ui, rect(pos2(left, r.top()), r.right() - left, 26.));
+                    edit.field(ui, rect(pos2(left, r.top()), r.right() - left, ROW_HEIGHT));
                     continue;
                 }
-                if ctrl {
-                    inner.rect_filled(r, RADIUS_COMPACT, edit_highlight());
+                let bounds =
+                    Rect::from_min_max(pos2(at.x, r.top()), pos2(r.right() - 13., r.bottom()));
+                if bounds.is_positive() {
+                    if ctrl {
+                        inner.rect_filled(bounds, 5, edit_highlight());
+                    }
+                    if label.size().x > bounds.width() {
+                        tree_label(&inner, bounds, label.text(), 12., label_color);
+                    } else {
+                        inner.galley_with_override_text_color(
+                            at - vec2(0., label.size().y * 0.5),
+                            label,
+                            label_color,
+                        );
+                    }
                 }
-                inner.galley_with_override_text_color(
-                    at - vec2(0., label.size().y * 0.5),
-                    label,
-                    if active || hot { WHITE } else { TEXT_EXPLORER },
-                );
                 if row.clicked() {
                     if row.hovered()
                         && !toggle
@@ -409,20 +432,26 @@ impl Browser {
                 };
                 let row = row.on_hover_text(first.label());
                 row.context_menu(|ui| {
+                    context_style(ui);
                     for i in sources {
                         let e = self.index.dirs[i].clone();
                         ui.label(RichText::new(&e.name).color(DIM));
-                        if !e.rel.as_os_str().is_empty() && ui.button("Rename").clicked() {
+                        if !e.rel.as_os_str().is_empty()
+                            && context_item(ui, "rename", "Rename", "", true).clicked()
+                        {
                             self.rename = Some(Rename::new(e.clone()));
                             ui.close_menu();
                         }
-                        for (a, label) in [
-                            (Action::New, "New folder"),
-                            (Action::Move, "Move…"),
-                            (Action::Delete, "Delete…"),
+                        for (a, glyph, label) in [
+                            (Action::New, "plus", "New folder"),
+                            (Action::Move, "arrow", "Move…"),
+                            (Action::Delete, "trash", "Delete…"),
                         ] {
+                            if a == Action::Delete && !e.rel.as_os_str().is_empty() {
+                                ui.separator();
+                            }
                             if (a == Action::New || !e.rel.as_os_str().is_empty())
-                                && ui.button(label).clicked()
+                                && context_item(ui, glyph, label, "", true).clicked()
                             {
                                 self.start(a, e.clone(), i);
                                 ui.close_menu()
@@ -885,132 +914,143 @@ impl Browser {
             ui.label("No assets found");
         }
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        ScrollArea::vertical()
-            .id_salt(("files", self.list))
-            .show_rows(ui, h, self.visible.len().div_ceil(cols), |ui, range| {
-                for row in range {
-                    let (_, line) = ui.allocate_space(vec2(width, h));
-                    for col in 0..cols {
-                        let Some(&i) = self.visible.get(row * cols + col) else {
-                            break;
-                        };
-                        let e = self.index.files[i].clone();
-                        let r = rect(line.min + vec2(w * col as f32, 0.), w, h).shrink(2.);
-                        let resp = ui
-                            .interact(r, ui.id().with(("asset", i)), Sense::click_and_drag())
-                            .on_hover_text(e.label());
-                        if resp.clicked() || resp.secondary_clicked() || resp.drag_started() {
-                            self.selected = Some(i);
-                            ui.ctx().request_repaint()
+        let mut scroll = ScrollArea::vertical().id_salt(("files", self.list));
+        if std::mem::take(&mut self.scroll_to_selection)
+            && let Some(i) = self.visible.iter().position(|&i| Some(i) == self.selected)
+        {
+            scroll = scroll.vertical_scroll_offset((i / cols) as f32 * h);
+        }
+        scroll.show_rows(ui, h, self.visible.len().div_ceil(cols), |ui, range| {
+            for row in range {
+                let (_, line) = ui.allocate_space(vec2(width, h));
+                for col in 0..cols {
+                    let Some(&i) = self.visible.get(row * cols + col) else {
+                        break;
+                    };
+                    let e = self.index.files[i].clone();
+                    let r = rect(line.min + vec2(w * col as f32, 0.), w, h).shrink(2.);
+                    let resp = ui
+                        .interact(r, ui.id().with(("asset", i)), Sense::click_and_drag())
+                        .on_hover_text(e.label());
+                    if resp.clicked() || resp.secondary_clicked() || resp.drag_started() {
+                        self.selected = Some(i);
+                        ui.ctx().request_repaint()
+                    }
+                    let ctrl = resp.hovered() && ui.input(|i| i.modifiers.ctrl);
+                    if ctrl {
+                        ui.ctx().set_cursor_icon(CursorIcon::Text);
+                        if resp.clicked() {
+                            self.rename = Some(Rename::new(e.clone()));
+                            self.error.clear();
                         }
-                        let ctrl = resp.hovered() && ui.input(|i| i.modifiers.ctrl);
-                        if ctrl {
-                            ui.ctx().set_cursor_icon(CursorIcon::Text);
-                            if resp.clicked() {
-                                self.rename = Some(Rename::new(e.clone()));
-                                self.error.clear();
-                            }
-                        } else if resp.double_clicked() {
-                            self.light = true
-                        }
-                        let active = self.selected == Some(i);
-                        let fill = if ctrl {
-                            edit_highlight()
-                        } else if active {
-                            SURFACE_SELECTED
-                        } else if resp.hovered() {
-                            SURFACE_HOVERED
+                    } else if resp.double_clicked() {
+                        self.light = true
+                    }
+                    let active = self.selected == Some(i);
+                    let fill = if ctrl {
+                        edit_highlight()
+                    } else if active {
+                        SURFACE_SELECTED
+                    } else if resp.hovered() {
+                        SURFACE_HOVERED
+                    } else {
+                        SURFACE_CARD
+                    };
+                    ui.painter().rect(
+                        r,
+                        RADIUS_COMPACT,
+                        fill,
+                        Stroke::new(1_f32, if active { ACCENT } else { LINE_BORDER }),
+                        StrokeKind::Inside,
+                    );
+                    let pic = if self.list {
+                        rect(r.min + vec2(2., 2.), 28., 28.)
+                    } else {
+                        Rect::from_min_max(r.min + vec2(3., 3.), r.max - vec2(3., 21.))
+                    };
+                    if let Some(size) = media.paint(ui, pic, &e.path(), false) {
+                        self.sizes.insert(i, size);
+                    }
+                    if let Some(edit) = self
+                        .rename
+                        .as_mut()
+                        .filter(|edit| edit.entry.root == e.root && edit.entry.rel == e.rel)
+                    {
+                        let field = if self.list {
+                            rect(r.min + vec2(32., 3.), (r.width() - 36.).max(40.), 26.)
                         } else {
-                            SURFACE_CARD
+                            rect(r.left_bottom() - vec2(0., 24.), r.width(), 24.)
                         };
-                        ui.painter().rect(
-                            r,
-                            RADIUS_COMPACT,
-                            fill,
-                            Stroke::new(1_f32, if active { ACCENT } else { LINE_BORDER }),
-                            StrokeKind::Inside,
+                        edit.field(ui, field);
+                        continue;
+                    }
+                    if self.list {
+                        columns(ui, r, &e.file(), &e.name, &bytes(e.bytes), WHITE)
+                    } else {
+                        let mut job = eframe::egui::text::LayoutJob::simple_singleline(
+                            e.file(),
+                            font(11.),
+                            if active { WHITE } else { TEXT_EXPLORER },
                         );
-                        let pic = if self.list {
-                            rect(r.min + vec2(2., 2.), 28., 28.)
-                        } else {
-                            Rect::from_min_max(r.min + vec2(3., 3.), r.max - vec2(3., 21.))
-                        };
-                        if let Some(size) = media.paint(ui, pic, &e.path(), false) {
-                            self.sizes.insert(i, size);
-                        }
-                        if let Some(edit) = self
-                            .rename
-                            .as_mut()
-                            .filter(|edit| edit.entry.root == e.root && edit.entry.rel == e.rel)
-                        {
-                            let field = if self.list {
-                                rect(r.min + vec2(32., 3.), (r.width() - 36.).max(40.), 26.)
-                            } else {
-                                rect(r.left_bottom() - vec2(0., 24.), r.width(), 24.)
-                            };
-                            edit.field(ui, field);
-                            continue;
-                        }
-                        if self.list {
-                            columns(ui, r, &e.file(), &e.name, &bytes(e.bytes), WHITE)
-                        } else {
-                            let mut job = eframe::egui::text::LayoutJob::simple_singleline(
+                        job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(
+                            (r.width() - 6.).max(1.),
+                        );
+                        let g = ui.painter().layout_job(job);
+                        ui.painter().galley(
+                            r.center_bottom() - vec2(g.size().x / 2., g.size().y + 3.),
+                            g,
+                            WHITE,
+                        );
+                    }
+                    let natural = self.sizes.get(&i).copied();
+                    let image = || e.node(natural);
+                    if resp.drag_started() {
+                        resp.dnd_set_drag_payload(image())
+                    }
+                    if resp.dragged()
+                        && let Some(pt) = ui.input(|i| i.pointer.interact_pos())
+                    {
+                        ui.ctx()
+                            .layer_painter(LayerId::new(Order::Tooltip, Id::new("drag_asset")))
+                            .text(
+                                pt + vec2(12., 8.),
+                                Align2::LEFT_TOP,
                                 e.file(),
-                                font(11.),
-                                if active { WHITE } else { TEXT_EXPLORER },
-                            );
-                            job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(
-                                (r.width() - 6.).max(1.),
-                            );
-                            let g = ui.painter().layout_job(job);
-                            ui.painter().galley(
-                                r.center_bottom() - vec2(g.size().x / 2., g.size().y + 3.),
-                                g,
+                                font(14.),
                                 WHITE,
                             );
-                        }
-                        let natural = self.sizes.get(&i).copied();
-                        let image = || e.node(natural);
-                        if resp.drag_started() {
-                            resp.dnd_set_drag_payload(image())
-                        }
-                        if resp.dragged()
-                            && let Some(pt) = ui.input(|i| i.pointer.interact_pos())
-                        {
-                            ui.ctx()
-                                .layer_painter(LayerId::new(Order::Tooltip, Id::new("drag_asset")))
-                                .text(
-                                    pt + vec2(12., 8.),
-                                    Align2::LEFT_TOP,
-                                    e.file(),
-                                    font(14.),
-                                    WHITE,
-                                );
-                        }
-                        resp.context_menu(|ui| {
-                            if ui.button("Preview").clicked() {
-                                self.light = true;
-                                ui.close_menu()
-                            }
-                            if ui
-                                .add_enabled(self.can_insert, Button::new("Add Image Node"))
-                                .on_disabled_hover_text("Open a Space and show the Viewport first")
-                                .clicked()
-                            {
-                                self.insert = Some(image());
-                                ui.close_menu()
-                            }
-                            for (a, label) in [(Action::Move, "Move…"), (Action::Delete, "Delete…")]
-                            {
-                                if ui.button(label).clicked() {
-                                    self.start(a, e.clone(), 0);
-                                    ui.close_menu()
-                                }
-                            }
-                        });
                     }
+                    resp.context_menu(|ui| {
+                        context_style(ui);
+                        if context_item(ui, "fit", "Preview", "", true).clicked() {
+                            self.light = true;
+                            ui.close_menu()
+                        }
+                        let add = context_item(ui, "image", "Add Image Node", "", self.can_insert);
+                        if !self.can_insert {
+                            add.clone()
+                                .on_hover_text("Open a Space and show the Viewport first");
+                        }
+                        if add.clicked() {
+                            self.insert = Some(image());
+                            ui.close_menu()
+                        }
+                        for (a, glyph, label) in [
+                            (Action::Move, "arrow", "Move…"),
+                            (Action::Delete, "trash", "Delete…"),
+                        ] {
+                            if a == Action::Delete {
+                                ui.separator();
+                            }
+                            if context_item(ui, glyph, label, "", true).clicked() {
+                                self.start(a, e.clone(), 0);
+                                ui.close_menu()
+                            }
+                        }
+                    });
                 }
-            });
+            }
+        });
     }
     pub fn preview(&mut self, ui: &mut Ui, media: &mut Media) {
         ui.horizontal(|ui| {
@@ -1371,6 +1411,21 @@ fn bytes(n: u64) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn folder_highlight_follows_components_and_source() {
+        let root = crate::model::AssetRoot::new("Art".into()).id;
+        for source in [None, Some(root)] {
+            let selected = (source, PathBuf::from("UI/Icons"));
+            assert!(folder_ancestor(&(source, "UI".into()), &selected));
+            assert!(!folder_ancestor(&(source, "U".into()), &selected));
+            assert!(!folder_ancestor(&selected, &selected));
+            assert!(!folder_ancestor(&Folder::default(), &selected));
+            assert_eq!(
+                folder_ancestor(&(Some(root), PathBuf::new()), &selected),
+                source.is_some()
+            );
+        }
+    }
+    #[test]
     fn merged_sources_keep_names_and_filters() {
         let design = tempfile::tempdir().unwrap();
         let a = tempfile::tempdir().unwrap();
@@ -1404,6 +1459,11 @@ mod tests {
         browser.excluded[0] = true;
         browser.filter();
         assert!(browser.visible.is_empty());
+        let root = p.data.assets[1].id;
+        assert!(browser.reveal_image(root, "UI/Icons/same.png"));
+        assert_eq!(browser.chosen().unwrap().root, root);
+        assert!(browser.folded.is_empty());
+        assert_eq!(browser.visible.len(), 2);
     }
 
     #[test]

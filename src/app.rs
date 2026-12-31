@@ -78,6 +78,7 @@ struct Editor {
     form: Option<Form>,
     pending_delete: Option<(SpaceId, usize)>,
     selected: Option<SpaceId>,
+    space_query: String,
     closed: HashSet<SpaceId>,
     space_drag: Option<(SpaceId, HashSet<SpaceId>)>,
     edit: Option<Edit>,
@@ -145,8 +146,11 @@ impl Editor {
         };
         match a {
             Action::New(parent) => {
-                if let Some(id) = parent {
+                self.space_query.clear();
+                let mut ancestor = parent;
+                while let Some(id) = ancestor {
                     self.closed.remove(&id);
+                    ancestor = p.data.get(id).and_then(|s| s.parent);
                 }
                 let id = p.data.create(parent);
                 self.selected = Some(id);
@@ -446,47 +450,67 @@ impl Editor {
             }
         }
         let data = &self.project.as_ref().unwrap().data;
-        let inset = 18.;
-        let top = PANEL_HEADER + inset + if self.dirty { 118. } else { 0. };
-        let title_rect = rect(at(inset, top - 5.), side.width() - 2. * inset, 30.);
-        let title = hit(ui, title_rect, "sidebar_home").on_hover_text("Workspace home");
-        text(
-            &p.with_clip_rect(title_rect),
-            at(inset, top + 8.),
-            &data.name,
-            FONT_DIALOG,
-            if title.hovered() { ACCENT } else { WHITE },
-        );
-        text(
+        let top = PANEL_HEADER + 9. + if self.dirty { 118. } else { 0. };
+        let center = top + 16.;
+        let badge = Rect::from_center_size(at(side.width() - 42., center), vec2(60., 24.));
+        let title_rect = rect(at(8., center - 18.), badge.left() - side.left() - 14., 36.);
+        let title = hit(ui, title_rect, "sidebar_home")
+            .on_hover_text(format!("{}\nWorkspace home", data.name));
+        let home_color = if title.hovered() || self.selected.is_none() {
+            ACCENT
+        } else {
+            WHITE
+        };
+        if title.hovered() {
+            p.rect_filled(title_rect, RADIUS_COMPACT, LIGHT_HOVER);
+        }
+        icon(&p, "home", at(21., center), 16., home_color);
+        tree_label(
             &p,
-            at(inset, top + 34.),
-            &format!("{} workspace", data.architecture.label()),
-            FONT_LABEL,
-            DIM,
+            rect(at(35., center - 15.), title_rect.width() - 27., 30.),
+            &data.name,
+            18.,
+            home_color,
         );
-        let section = top + 73.;
+        let symbol = match data.architecture {
+            Architecture::Ecs => "layers",
+            Architecture::Oop => "box",
+        };
+        p.rect_filled(badge, RADIUS_COMPACT, SURFACE_SELECTED);
+        let tile = Rect::from_center_size(badge.left_center() + vec2(12., 0.), Vec2::splat(20.));
+        p.rect_filled(tile, 4, ACCENT.gamma_multiply(0.12));
+        icon(&p, symbol, tile.center(), 16., ACCENT);
+        let mut label = eframe::egui::text::LayoutJob::simple_singleline(
+            data.architecture.label().into(),
+            FontId::new(13., FontFamily::Name("heading".into())),
+            TEXT_EXPLORER,
+        );
+        label.sections[0].format.extra_letter_spacing = 0.65;
+        let glyphs = p.layout_job(label);
+        let caption = badge.center() + vec2(10., 0.);
+        p.galley(caption - glyphs.size() * 0.5, glyphs, TEXT_EXPLORER);
+        let section = top + 57.;
         p.hline(
             side.x_range(),
-            side.top() + section - 20.,
+            side.top() + section - 15.,
             Stroke::new(1_f32, LINE_DIVIDER),
         );
         let mut action = title.clicked().then_some(Action::Select(None));
         let heading = hit(
             ui,
-            rect(at(12., section - 18.), side.width() - 46., 36.),
+            rect(at(8., section - 14.), side.width() - 44., 28.),
             "explorer",
         );
-        text(&p, at(inset, section), "Spaces", FONT_ROW, DIM);
         let selected = self.selected;
         heading.context_menu(|ui| menu(ui, selected, None, &mut action));
         let add = hit(
             ui,
-            rect(at(side.width() - 34., section - 15.), 30., 30.),
+            rect(at(side.width() - 34., section - 13.), 26., 26.),
             "add",
         )
         .on_hover_text("New space");
         if add.hovered() {
-            p.rect_filled(add.rect.shrink(3.), RADIUS_COMPACT, LIGHT_CODE_HOVER);
+            p.rect_filled(add.rect, RADIUS_COMPACT, LIGHT_HOVER);
         }
         icon(
             &p,
@@ -498,8 +522,79 @@ impl Editor {
         if add.clicked() {
             action = Some(Action::New(selected))
         }
-        let tree = Rect::from_min_max(at(12., section + 21.), side.max - vec2(12., 8.));
-        let rows = data.rows(&self.closed);
+        let field = rect(at(8., section + 15.), side.width() - 16., 26.);
+        let id = ui.make_persistent_id("space_search");
+        let focused = ui.memory(|m| m.has_focus(id));
+        box_fill(&p, field, focused, ui.rect_contains_pointer(field));
+        icon(
+            &p,
+            "search",
+            field.left_center() + vec2(13., 0.),
+            14.,
+            if focused { ACCENT } else { DIM },
+        );
+        let search = ui.put(
+            Rect::from_min_max(field.min + vec2(24., 4.), field.max - vec2(23., 3.)),
+            TextEdit::singleline(&mut self.space_query)
+                .id(id)
+                .frame(false)
+                .font(font(12.))
+                .hint_text(RichText::new("Find space").color(DIM)),
+        );
+        if !self.space_query.is_empty() {
+            let clear = hit(
+                ui,
+                rect(field.right_top() - vec2(23., 0.), 23., 26.),
+                "clear_search",
+            )
+            .on_hover_text("Clear search");
+            icon(
+                &p,
+                "x",
+                clear.rect.center(),
+                13.,
+                if clear.hovered() { WHITE } else { DIM },
+            );
+            if clear.clicked()
+                || ((focused || search.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape)))
+            {
+                self.space_query.clear();
+                search.surrender_focus();
+            }
+        }
+        let tree = Rect::from_min_max(at(8., section + 46.), side.max - vec2(8., 8.));
+        if !tree.is_positive() {
+            return;
+        }
+        let query = self.space_query.trim().to_lowercase();
+        let filtering = !query.is_empty();
+        let mut rows = if filtering {
+            data.rows(&HashSet::new())
+        } else {
+            data.rows(&self.closed)
+        };
+        let mut parents = HashSet::new();
+        let mut next = selected;
+        let mut visible = HashSet::new();
+        for (space, _, _) in rows.iter().rev() {
+            if next == Some(space.id) {
+                next = space.parent;
+                parents.extend(next);
+            }
+            if filtering
+                && (visible.contains(&space.id)
+                    || space.name.to_lowercase().contains(&query)
+                    || self.edit.as_ref().is_some_and(|e| e.id == space.id))
+            {
+                visible.insert(space.id);
+                visible.extend(space.parent);
+            }
+        }
+        if filtering {
+            rows.retain(|(space, _, _)| visible.contains(&space.id));
+            self.space_drag = None;
+        }
+        let empty = rows.is_empty();
         let mut destination = None;
         if self.space_drag.is_some()
             && ui.input(|i| {
@@ -515,12 +610,15 @@ impl Editor {
                 Stroke::new(1_f32, ACCENT),
                 StrokeKind::Inside,
             );
-            text(&p, at(86., section), "Move to root", FONT_LABEL, ACCENT);
+            text(&p, at(13., section), "Move to root", FONT_LABEL, ACCENT);
+        } else {
+            text(&p, at(13., section), "SPACES", FONT_LABEL, DIM);
         }
         let pointer = ui
             .input(|i| i.pointer.interact_pos())
             .filter(|p| tree.contains(*p));
-        let can_drag = self.pending_delete.is_none()
+        let can_drag = !filtering
+            && self.pending_delete.is_none()
             && self.settings.is_none()
             && !self.dock.managing()
             && self.edit.is_none();
@@ -544,7 +642,17 @@ impl Editor {
                             continue;
                         }
                         let paint = ui.painter().clone();
-                        let x = r.left() + 8. + (depth.min(6) * 19) as f32;
+                        let x = r.left() + 5. + tree_indent(depth, r.width());
+                        let active = selected == Some(s.id);
+                        let hot = ui.rect_contains_pointer(r);
+                        let (glyph_color, label_color) = tree_row(
+                            &paint,
+                            r,
+                            active,
+                            hot,
+                            parents.contains(&s.id),
+                            (depth > 0).then_some(x - 7.),
+                        );
                         let y = r.center().y;
                         if let Some((source, branch)) = &self.space_drag {
                             if *source == s.id {
@@ -586,9 +694,12 @@ impl Editor {
                                     });
                             }
                         }
-                        if children {
-                            let toggle =
-                                hit(ui, rect(pos2(x - 5., y - 16.), 21., 32.), ("toggle", s.id));
+                        if children && !filtering {
+                            let toggle = hit(
+                                ui,
+                                rect(pos2(x - 5., r.top()), 21., ROW_HEIGHT),
+                                ("toggle", s.id),
+                            );
                             if toggle.clicked() {
                                 action = Some(Action::Toggle(s.id))
                             }
@@ -600,11 +711,11 @@ impl Editor {
                                     "down"
                                 },
                                 pos2(x + 5., y),
-                                16.,
+                                14.,
                                 DIM,
                             );
                         }
-                        let active = selected == Some(s.id);
+
                         if !active
                             && self.board.moving()
                             && ui.input(|i| {
@@ -622,39 +733,16 @@ impl Editor {
                                 StrokeKind::Inside,
                             );
                         }
-                        if active {
-                            paint.rect(
-                                r,
-                                RADIUS_TREE,
-                                LIGHT_ROW,
-                                Stroke::new(1_f32, LINE_ROW),
-                                StrokeKind::Inside,
-                            );
-                            light(
-                                &paint.with_clip_rect(r.shrink(1.)),
-                                pos2(r.right() - 34., r.top()),
-                                vec2(102., 31.),
-                                LIGHT_ROW_GLOW,
-                            );
-                            paint.rect_filled(
-                                rect(pos2(r.right() - 12., y - 8.), 3., 16.),
-                                2,
-                                WHITE,
-                            );
-                        }
-                        icon(
-                            &paint,
-                            "tree",
-                            pos2(x + 27., y),
-                            18.,
-                            if active { WHITE } else { DIM },
-                        );
+                        icon(&paint, "tree", pos2(x + 22., y), 15., glyph_color);
                         let label = Rect::from_min_max(
-                            pos2(x + 45., y - 16.),
-                            pos2(r.right() - 16., y + 16.),
+                            pos2(x + 36., r.top()),
+                            pos2(r.right() - 13., r.bottom()),
                         );
                         if let Some(ed) = self.edit.as_mut().filter(|e| e.id == s.id) {
                             let first = std::mem::take(&mut ed.focus);
+                            if first {
+                                ui.scroll_to_rect(r, None);
+                            }
                             let resp = input(
                                 ui,
                                 label,
@@ -674,7 +762,7 @@ impl Editor {
                             }
                         } else {
                             let mut row = r;
-                            if children {
+                            if children && !filtering {
                                 row.min.x = x + 16.
                             }
                             let resp = ui
@@ -691,16 +779,8 @@ impl Editor {
                             if resp.hovered() && ui.input(|i| i.modifiers.ctrl) {
                                 paint.rect_filled(label, 5, edit_highlight());
                                 ui.ctx().set_cursor_icon(CursorIcon::Text);
-                            } else if resp.hovered() && !active {
-                                paint.rect_filled(r, RADIUS_TREE, LIGHT_ACTIVE);
                             }
-                            text(
-                                &paint.with_clip_rect(label),
-                                label.left_center(),
-                                &s.name,
-                                FONT_ROW,
-                                if active { WHITE } else { TEXT_EXPLORER },
-                            );
+                            tree_label(&paint, label, &s.name, 12., label_color);
                             if resp.clicked() && ui.input(|i| i.modifiers.ctrl) {
                                 action = Some(Action::Rename(s.id))
                             } else if resp.clicked() || resp.secondary_clicked() {
@@ -739,11 +819,15 @@ impl Editor {
                     if rest.height() > 1. {
                         let bg = hit(ui, rest, "empty");
                         bg.context_menu(|ui| menu(ui, selected, None, &mut action));
-                        if data.spaces.is_empty() {
+                        if empty {
                             text(
                                 ui.painter(),
                                 rest.min + vec2(10., 19.),
-                                "Use + to add a space",
+                                if filtering {
+                                    "No matches"
+                                } else {
+                                    "Use + to add a space"
+                                },
                                 FONT_ROW,
                                 DIM,
                             )
@@ -782,23 +866,20 @@ fn menu(
     target: Option<SpaceId>,
     action: &mut Option<Action>,
 ) {
-    ui.set_min_width(162.);
-    if ui.button("New Space").clicked() {
+    context_style(ui);
+    if context_item(ui, "plus", "New Space", "", true).clicked() {
         *action = Some(Action::New(parent));
         ui.close_menu()
     }
     if let Some(id) = target
-        && ui.button("Rename").clicked()
+        && context_item(ui, "rename", "Rename", "", true).clicked()
     {
         *action = Some(Action::Rename(id));
         ui.close_menu()
     }
     if let Some(id) = target {
         ui.separator();
-        if ui
-            .button(RichText::new("Delete Space").color(ERROR))
-            .clicked()
-        {
+        if context_item(ui, "trash", "Delete Space", "", true).clicked() {
             *action = Some(Action::Delete(id));
             ui.close_menu()
         }
@@ -973,25 +1054,31 @@ impl Editor {
                                 let enabled = enabled && self.edit.is_none();
                                 if let Some(space) = self.selected {
                                     *percent = format!("{:.0}%    /    ", 100. * view.zoom);
-                                    if ui.input(|i| i.pointer.secondary_clicked())
-                                        || ctx.memory(|m| m.any_popup_open())
+                                    if ui.input(|i| {
+                                        i.pointer.secondary_clicked()
+                                            || i.pointer.primary_released()
+                                    }) || ctx.memory(|m| m.any_popup_open())
                                     {
                                         self.board.asset = self.browser.chosen();
                                     }
-                                    let mut changed =
-                                        self.board.show(ui, canvas, view, project, space, enabled);
-                                    changed |= self.board.images(
+                                    let changed = self.board.show(
                                         ui,
                                         canvas,
                                         view,
-                                        &mut crate::nodes::Images {
-                                            project,
-                                            space,
+                                        project,
+                                        space,
+                                        enabled,
+                                        crate::nodes::Images {
                                             media: &mut self.media,
                                             insert: &mut self.browser.insert,
                                         },
-                                        enabled,
                                     );
+                                    if let Some((root, path)) = self.board.reveal.take() {
+                                        if !self.browser.reveal_image(root, &path) {
+                                            self.error = "Image is not in the asset index.".into();
+                                        }
+                                        ctx.request_repaint();
+                                    }
                                     changed
                                 } else {
                                     let origin = canvas.min + vec2(46., 50.);
@@ -1782,6 +1869,25 @@ mod tests {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         frame(&mut e, vec![], plain);
 
+        click(&mut e, pos2(74., 154.), plain);
+        frame(&mut e, vec![Event::Text("missing".into())], plain);
+        assert_eq!(e.space_query, "missing");
+        click(&mut e, pos2(105., 188.), plain);
+        assert_eq!(e.selected, None);
+        click(&mut e, pos2(74., 154.), plain);
+        frame(&mut e, vec![key(Key::Escape, plain)], plain);
+        assert!(e.space_query.is_empty());
+        let data = &mut e.project.as_mut().unwrap().data;
+        let child = data.create(Some(space));
+        data.spaces.last_mut().unwrap().name = "Nested".into();
+        e.closed.insert(space);
+        e.space_query = "neST".into();
+        frame(&mut e, vec![], plain);
+        click(&mut e, pos2(105., 188. + ROW_HEIGHT), plain);
+        assert_eq!(e.selected, Some(child));
+        assert!(e.closed.contains(&space));
+        e.space_query.clear();
+        frame(&mut e, vec![], plain);
         let row = pos2(105., 188.);
         click(&mut e, row, plain);
         click(&mut e, row, plain);

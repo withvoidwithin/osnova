@@ -52,6 +52,8 @@ pub fn setup(ctx: &Context) {
         s.visuals.selection.bg_fill = SURFACE_SELECTION;
         s.visuals.selection.stroke = Stroke::new(SELECTION_WIDTH, ACCENT);
         s.visuals.window_fill = SURFACE_WINDOW_FILL;
+        s.visuals.menu_corner_radius = RADIUS_CONTROL.into();
+        s.spacing.menu_margin = Margin::same(5);
         s.visuals.widgets.hovered.bg_fill = SURFACE_HOVERED;
         s.spacing.interact_size.y = INTERACTION_HEIGHT;
         s.spacing.scroll.bar_width *= 0.5;
@@ -128,6 +130,16 @@ fn icon_texture(p: &Painter, name: &'static str) -> TextureHandle {
                     "left",
                     "panel",
                     "fit",
+                    "image-fit",
+                    "image-fill",
+                    "stretch",
+                    "reset",
+                    "replace",
+                    "copy",
+                    "cut",
+                    "duplicate",
+                    "paste",
+                    "rename",
                     "code",
                     "auto-height",
                     "branch",

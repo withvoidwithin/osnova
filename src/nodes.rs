@@ -15,7 +15,7 @@ use transfer::Clipboard;
 
 #[derive(Default)]
 pub struct Board {
-    image: Option<KeyId>,
+    pub reveal: Option<(KeyId, String)>,
     pub asset: Option<crate::model::ImageNode>,
     pub image_at: Option<[f32; 2]>,
     space: Option<KeyId>,
@@ -29,6 +29,7 @@ pub struct Board {
     raw: HashSet<KeyId>,
     add_at: [f32; 2],
     dragging: Option<Drag>,
+    image_drag: Option<image::ImageDrag>,
 }
 struct Drag {
     id: KeyId,
@@ -44,57 +45,80 @@ enum Op {
     Delete(KeyId),
     Size(KeyId, Sizing),
 }
-fn menu(ui: &mut Ui, id: KeyId, current: Sizing, op: &mut Option<Op>) {
-    ui.set_min_width(154.);
-    ui.menu_button("Size", |ui| {
-        for (label, size) in [
-            ("Auto size", Sizing::Auto),
-            ("Auto height", Sizing::AutoHeight),
-            ("Fixed size", Sizing::Fixed),
-        ] {
-            if ui.selectable_label(current == size, label).clicked() {
-                *op = Some(Op::Size(id, size));
-                ui.close_menu();
+fn node_menu(ui: &mut Ui, id: KeyId, sizing: Option<Sizing>, op: &mut Option<Op>) {
+    context_style(ui);
+    if let Some(current) = sizing {
+        ui.menu_button("Size", |ui| {
+            context_style(ui);
+            for (label, size) in [
+                ("Auto size", Sizing::Auto),
+                ("Auto height", Sizing::AutoHeight),
+                ("Fixed size", Sizing::Fixed),
+            ] {
+                if context_item(
+                    ui,
+                    if current == size { "check" } else { "fit" },
+                    label,
+                    "",
+                    true,
+                )
+                .clicked()
+                {
+                    *op = Some(Op::Size(id, size));
+                    ui.close_menu();
+                }
             }
-        }
-    });
-    for (name, cut) in [("Copy", false), ("Cut", true)] {
-        if ui.button(name).clicked() {
-            *op = Some(Op::Copy(cut));
+        });
+        ui.separator();
+    }
+    for (glyph, label, key, action) in [
+        ("copy", "Copy", "Ctrl+C", Op::Copy(false)),
+        ("cut", "Cut", "Ctrl+X", Op::Copy(true)),
+        ("duplicate", "Duplicate Node", "Ctrl+D", Op::Duplicate(id)),
+    ] {
+        if context_item(ui, glyph, label, key, true).clicked() {
+            *op = Some(action);
             ui.close_menu();
         }
     }
-    if ui.button("Duplicate Node").clicked() {
-        *op = Some(Op::Duplicate(id));
-        ui.close_menu();
-    }
-    if ui
-        .button(RichText::new("Delete Node").color(ERROR))
-        .clicked()
-    {
+    ui.separator();
+    if context_item(ui, "trash", "Delete Node", "Del", true).clicked() {
         *op = Some(Op::Delete(id));
         ui.close_menu();
     }
 }
 
 impl Board {
+    fn context_actions(
+        &mut self,
+        resp: &Response,
+        id: KeyId,
+        sizing: Option<Sizing>,
+        op: &mut Option<Op>,
+    ) {
+        if resp.secondary_clicked() {
+            self.include(id);
+            self.editing = None;
+            resp.ctx.request_repaint();
+        }
+        resp.context_menu(|ui| node_menu(ui, id, sizing, op));
+    }
     #[cfg(test)]
     pub fn is_raw(&self, id: KeyId) -> bool {
         self.raw.contains(&id)
     }
     pub fn active(&self) -> bool {
-        self.image.is_some()
-            || !self.selected.is_empty()
+        !self.selected.is_empty()
             || self.cutting()
             || self.marquee.is_some()
             || self.editing.is_some()
     }
     pub fn clear(&mut self) {
-        self.image = None;
         self.editing = None;
         self.selected.clear();
         self.marquee = None;
         self.dragging = None;
+        self.image_drag = None;
     }
 
     fn toggle_raw(&mut self, ctx: &Context, id: KeyId) {
@@ -208,7 +232,8 @@ impl Board {
         }
         changed
     }
-    pub fn show(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn show(
         &mut self,
         ui: &mut Ui,
         area: Rect,
@@ -216,6 +241,7 @@ impl Board {
         project: &mut Project,
         space: KeyId,
         enabled: bool,
+        images: Images<'_>,
     ) -> bool {
         if self.space != Some(space) {
             self.clear();
@@ -240,13 +266,14 @@ impl Board {
             self.clear();
         }
         bg.context_menu(|ui| {
+            context_style(ui);
             ui.menu_button("Add Node", |ui| {
-                if ui.button("Text").clicked() {
+                context_style(ui);
+                if context_item(ui, "text", "Text", "", true).clicked() {
                     op = Some(Op::Add);
                     ui.close_menu();
                 }
-                if ui
-                    .add_enabled(self.asset.is_some(), Button::new("Image"))
+                if context_item(ui, "image", "Image", "", self.asset.is_some())
                     .on_hover_text("Use the selection in Asset Browser")
                     .clicked()
                 {
@@ -254,10 +281,7 @@ impl Board {
                     ui.close_menu();
                 }
             });
-            if ui
-                .add_enabled(self.clipboard.is_some(), Button::new("Paste"))
-                .clicked()
-            {
+            if context_item(ui, "paste", "Paste", "Ctrl+V", self.clipboard.is_some()).clicked() {
                 op = Some(Op::Paste(self.add_at.into()));
                 ui.close_menu();
             }
@@ -273,9 +297,20 @@ impl Board {
             && self.editing.is_none()
             && !ctx.wants_keyboard_input()
             && self.dragging.is_none()
+            && self.image_drag.is_none()
         {
             if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::A)) {
-                self.selected = nodes.iter().map(|n| n.id).collect();
+                self.selected = nodes
+                    .iter()
+                    .map(|n| n.id)
+                    .chain(
+                        project.data.spaces[index]
+                            .content
+                            .images
+                            .iter()
+                            .map(|n| n.id),
+                    )
+                    .collect();
             }
             if let Some(&id) = self.selected.iter().next() {
                 if ui.input(|i| i.key_pressed(Key::Delete)) {
@@ -379,6 +414,18 @@ impl Board {
                 selection_rect,
             );
         }
+        changed |= self.images(
+            ui,
+            area,
+            view,
+            images,
+            project,
+            index,
+            enabled,
+            selection_rect,
+            delta,
+            &mut op,
+        );
         if let Some(r) = selection_rect {
             ui.painter().with_clip_rect(area).rect(
                 r,
@@ -397,11 +444,7 @@ impl Board {
                 if pointer.is_some_and(|p| area.contains(p))
                     && ui.input(|i| i.pointer.primary_released())
                 {
-                    for node in &mut project.data.spaces[index].content.texts {
-                        if self.selected.contains(&node.id) {
-                            node.position = (Vec2::from(node.position) + delta / z).into();
-                        }
-                    }
+                    self.translate_selection(&mut project.data.spaces[index].content, delta / z);
                     changed = true;
                 }
                 self.dragging = None;
@@ -439,6 +482,10 @@ impl Board {
                 Op::Delete(id) => {
                     self.include(id);
                     nodes.retain(|b| !self.selected.contains(&b.id));
+                    project.data.spaces[index]
+                        .content
+                        .images
+                        .retain(|n| !self.selected.contains(&n.id));
                     for id in &self.selected {
                         project.documents.remove(id);
                         self.raw.remove(id);
@@ -501,7 +548,7 @@ impl Board {
             .position(|s| s.id == space)
             .unwrap();
         for n in &project.data.spaces[index].content.images {
-            bounds = bounds.union(Rect::from_min_size(n.position.into(), n.size.into()))
+            bounds = bounds.union(image::bounds(n))
         }
         for i in 0..project.data.spaces[index].content.texts.len() {
             let b = project.data.spaces[index].content.texts[i].clone();
@@ -570,7 +617,9 @@ impl Board {
                 Sense::click_and_drag()
             },
         );
-        resp.context_menu(|ui| menu(ui, id, b.sizing, op));
+        if enabled {
+            self.context_actions(&resp, id, Some(b.sizing), op);
+        }
         if matches!(op,Some(Op::Size(target,_)) if *target==id) {
             b.size = (size / z).into();
         }
@@ -610,10 +659,7 @@ impl Board {
                     CursorIcon::Grab
                 });
             }
-            if resp.clicked()
-                || resp.secondary_clicked()
-                || resp.drag_started_by(PointerButton::Primary)
-            {
+            if resp.clicked() || resp.drag_started_by(PointerButton::Primary) {
                 if resp.clicked() && ui.input(|i| i.modifiers.shift) && !ctrl {
                     if !self.selected.remove(&id) {
                         self.selected.insert(id);
@@ -774,6 +820,20 @@ impl Board {
 fn bar_rect(area: Rect) -> Rect {
     Rect::from_center_size(area.center_bottom() - vec2(0., 43.), vec2(172., 46.))
 }
+fn paint_format_bar(p: &Painter, r: Rect) {
+    p.rect_filled(
+        r.translate(vec2(0., 4.)).expand(2.),
+        RADIUS_TOOLBAR,
+        SURFACE_BAR_SHADOW,
+    );
+    p.rect(
+        r,
+        RADIUS_TOOLBAR.saturating_sub(2),
+        SURFACE_FORMAT_BAR,
+        Stroke::new(1_f32, LINE_STRONG),
+        StrokeKind::Inside,
+    );
+}
 fn format_bar(ctx: &Context, area: Rect, id: KeyId, source: &mut String) -> bool {
     let editor = Id::new(("markdown", id));
     let bar = bar_rect(area);
@@ -786,18 +846,7 @@ fn format_bar(ctx: &Context, area: Rect, id: KeyId, source: &mut String) -> bool
         .show(ctx, |ui| {
             let (r, _) = ui.allocate_exact_size(bar.size(), Sense::click());
             let p = ui.painter().clone();
-            p.rect_filled(
-                r.translate(vec2(0., 4.)).expand(2.),
-                RADIUS_TOOLBAR,
-                SURFACE_BAR_SHADOW,
-            );
-            p.rect(
-                r,
-                RADIUS_TOOLBAR.saturating_sub(2),
-                SURFACE_FORMAT_BAR,
-                Stroke::new(1_f32, LINE_STRONG),
-                StrokeKind::Inside,
-            );
+            paint_format_bar(&p, r);
             for (i, (label, token, hint)) in [
                 ("B", "**", "Bold"),
                 ("I", "*", "Italic"),

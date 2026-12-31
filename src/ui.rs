@@ -94,3 +94,142 @@ pub fn input(ui: &mut Ui, r: Rect, id: Id, val: &mut String, hint: &str, select:
     }
     out.response
 }
+
+pub fn context_style(ui: &mut Ui) {
+    ui.set_width(206.);
+    ui.spacing_mut().item_spacing.y = 2.;
+    ui.spacing_mut().interact_size.y = 29.;
+    ui.spacing_mut().button_padding.x = 9.;
+    ui.visuals_mut().widgets.hovered.weak_bg_fill = SURFACE_HOVERED;
+}
+
+pub fn context_item(
+    ui: &mut Ui,
+    glyph: &'static str,
+    label: &str,
+    key: &str,
+    enabled: bool,
+) -> Response {
+    let (r, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), 29.),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let danger = glyph == "trash";
+    let p = ui.painter();
+    let hover = enabled && (response.hovered() || response.has_focus());
+    if hover {
+        p.rect_filled(
+            r,
+            RADIUS_COMPACT,
+            if danger {
+                ERROR.gamma_multiply(0.13)
+            } else {
+                SURFACE_HOVERED
+            },
+        );
+    }
+    let tint = if !enabled {
+        DIM.gamma_multiply(0.52)
+    } else if danger {
+        ERROR
+    } else if hover {
+        WHITE
+    } else {
+        TEXT_TOOLBAR
+    };
+    icon(
+        p,
+        glyph,
+        r.left_center() + vec2(17., 0.),
+        16.,
+        if hover && !danger { ACCENT } else { tint },
+    );
+    text(
+        p,
+        r.left_center() + vec2(34., 0.),
+        label,
+        FONT_ROW,
+        if enabled && !danger { WHITE } else { tint },
+    );
+    if !key.is_empty() {
+        p.text(
+            r.right_center() - vec2(10., 0.),
+            Align2::RIGHT_CENTER,
+            key,
+            font(FONT_LABEL),
+            if enabled { DIM } else { tint },
+        );
+    }
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+    if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+pub fn tree_indent(depth: usize, width: f32) -> f32 {
+    (depth.min(8) as f32 * 12.).min((width - 98.).max(0.))
+}
+pub fn tree_row(
+    p: &Painter,
+    r: Rect,
+    active: bool,
+    hot: bool,
+    ancestor: bool,
+    guide: Option<f32>,
+) -> (Color32, Color32) {
+    if active || hot {
+        p.rect_filled(
+            r,
+            RADIUS_COMPACT,
+            if active {
+                SURFACE_SELECTED
+            } else {
+                LIGHT_HOVER
+            },
+        );
+    }
+    if active {
+        p.rect_filled(
+            Rect::from_center_size(r.right_center() - vec2(7., 0.), vec2(3., 12.)),
+            2,
+            ACCENT,
+        );
+    }
+    let branch = active || ancestor;
+    if let Some(x) = guide {
+        p.with_clip_rect(r).vline(
+            x,
+            r.y_range(),
+            Stroke::new(1_f32, if branch { ACCENT } else { LINE_DIVIDER }),
+        );
+    }
+    let glyph = if branch {
+        ACCENT
+    } else if hot {
+        WHITE
+    } else {
+        DIM
+    };
+    let label = if branch || hot { WHITE } else { TEXT_EXPLORER };
+    (glyph, label)
+}
+pub fn tree_label(p: &Painter, r: Rect, name: &str, size: f32, color: Color32) {
+    if !r.is_positive() {
+        return;
+    }
+    let mut job =
+        eframe::egui::text::LayoutJob::simple_singleline(name.to_owned(), font(size), color);
+    job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(r.width());
+    let galley = p.layout_job(job);
+    p.with_clip_rect(r).galley(
+        r.left_center() - vec2(0., galley.size().y / 2.),
+        galley,
+        color,
+    );
+}

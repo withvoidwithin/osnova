@@ -38,8 +38,55 @@ impl AssetRoot {
         }
     }
 }
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageFit {
+    #[default]
+    Fit,
+    Fill,
+    Stretch,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImageStyle {
+    pub fit: ImageFit,
+    pub rotation: f32,
+    pub opacity: f32,
+    /// Clockwise from top left, in canvas units.
+    pub radii: [f32; 4],
+    /// Normalized left, top, right and bottom source coordinates.
+    pub crop: [f32; 4],
+}
+impl Default for ImageStyle {
+    fn default() -> Self {
+        Self {
+            fit: ImageFit::Fit,
+            rotation: 0.,
+            opacity: 1.,
+            radii: [0.; 4],
+            crop: [0., 0., 1., 1.],
+        }
+    }
+}
+impl ImageStyle {
+    fn unchanged(&self) -> bool {
+        self == &Self::default()
+    }
+    fn valid(&self) -> bool {
+        let [l, t, r, b] = self.crop;
+        self.rotation.is_finite()
+            && (0.0..=1.).contains(&self.opacity)
+            && self.radii.iter().all(|v| v.is_finite() && *v >= 0.)
+            && self.crop.iter().all(|v| (0.0..=1.).contains(v))
+            && l < r
+            && t < b
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ImageNode {
+    #[serde(default, skip_serializing_if = "ImageStyle::unchanged")]
+    pub image_style: ImageStyle,
     pub id: Id,
     pub root: Id,
     pub path: String,
@@ -52,6 +99,7 @@ impl ImageNode {
     pub fn new(root: Id, path: String, position: [f32; 2], size: [f32; 2]) -> Self {
         Self {
             id: Id::new_v4(),
+            image_style: ImageStyle::default(),
             root,
             path,
             position,
@@ -142,6 +190,7 @@ impl Workspace {
                     return Err("This directory is used by an Image Node.".into());
                 }
                 if !text_ids.insert(image.id)
+                    || !image.image_style.valid()
                     || !relative_asset(&image.path)
                     || !image.position.iter().all(|v| v.is_finite())
                     || image.size.iter().any(|v| !v.is_finite() || *v < 1.)

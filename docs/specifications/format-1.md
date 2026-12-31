@@ -1,6 +1,6 @@
 # OSNOVA Format 1
 
-Editor version 0.0.5. All documents use UTF-8. A design folder contains exactly one `.osnova` file. Its initial name matches the workspace name. The file name and the display name can then change independently. The experimental `osnova.json` is outside this format even if it uses the same version marker. No migration is provided.
+Editor version 0.0.6. All documents use UTF-8. A design folder contains exactly one `.osnova` file. Its initial name matches the workspace name. The file name and the display name can then change independently. The experimental `osnova.json` is outside this format even if it uses the same version marker. No migration is provided.
 
 ## Workspace layout
 
@@ -26,6 +26,8 @@ Track the first four entries together in Git. Empty directories may be absent. E
 7. Preserve additional JSON fields at every object level, array order and the precision of unknown numbers. Reject unsupported versions and unknown required enum values without writing. Opening a workspace does not rewrite project files or execute their contents.
 
 A space can also contain an optional `images` array. Each Image Node has a unique `id` in the node UUID namespace, a declared asset directory UUID in `root`, a UTF-8 relative `path` with forward slashes and the same `position` and `size` constraints as Text Nodes. Empty components, dot segments, backslashes, colons, NUL and trailing spaces or periods in components are invalid. The image stays external. A missing file or local mapping does not invalidate the document. An empty array may be omitted. Thumbnails, panel layouts and folder grouping preferences are local.
+
+Optional `image_style` fields apply only to this node. `crop` is a normalized source rectangle [left, top, right, bottom] with values in [0, 1], default [0, 0, 1, 1]. Readers must check left < right and top < bottom. The cropped region is centered in the node using `fit` (default `"fit"` for contain, `"fill"` for cover or `"stretch"` for independent scaling). `rotation` is a finite clockwise angle in degrees around the box center, default 0. Position and size describe the unrotated box. `opacity` ranges from 0 to 1, default 1. Optional `radii` stores four nonnegative corner radii in canvas units, clockwise from the top left, default [0, 0, 0, 0]. Each radius is limited at render time to half the shorter side of the visible image before rotation. The default style may be omitted.
 
 Schemas validate the structure of individual documents. Check ID uniqueness, parent order, file completeness, numeric representability and references separately. The editor saves changed Markdown files first, followed by space documents and finally the manifest. Each file replacement is atomic. There is no workspace-wide transaction.
 

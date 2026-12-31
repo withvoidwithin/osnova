@@ -127,18 +127,18 @@ impl Editor {
             FONT_LABEL,
             ACCENT,
         );
-        text(&p, at(22., 64.), "Asset Browser", FONT_WORDMARK, WHITE);
+        text(&p, at(22., 64.), "Image Nodes", FONT_WORDMARK, WHITE);
         text(
             &p,
             at(22., 100.),
-            "Drag images onto the canvas.",
+            "Crop and rotate on the canvas.",
             FONT_ROW,
             DIM,
         );
         text(
             &p,
             at(22., 121.),
-            "Save and switch panel layouts.",
+            "Search spaces in Explorer.",
             FONT_ROW,
             DIM,
         );
@@ -434,20 +434,20 @@ impl Page {
                 );
                 for (title, details) in [
                     (
-                        "Browse assets",
-                        "Connect folders in Workspace Settings. Search PNG, JPEG, WebP and SVG files. Press Space for a larger preview.",
+                        "Transform images",
+                        "Drag edges or corners to resize. Drag just outside a corner to rotate. Ctrl-drag an edge to crop or restore the image.",
                     ),
                     (
-                        "Add Image Nodes",
-                        "Drag an image onto the canvas. Resize it from the lower-right corner. Deleting the node leaves the file in place.",
+                        "Adjust the details",
+                        "Drag a round handle to soften corners or hold Alt for one corner. Set opacity beside the image and choose Fit, Fill or Stretch below.",
                     ),
                     (
-                        "Organize files",
-                        "Ctrl-click to rename. File actions change the originals. Refresh after changes outside OSNOVA.",
+                        "Move mixed selections",
+                        "Select text and images together. Right-click for group actions or drop the selection onto a space in Explorer.",
                     ),
                     (
-                        "Arrange panels",
-                        "Drag a panel title to dock it or open a separate window. Layouts save automatically. F1 through F8 switch layouts in list order.",
+                        "Find spaces and folders",
+                        "Search in Explorer to see matches and their parents. Clear the search to reorder spaces. Both trees highlight the selected path.",
                     ),
                 ] {
                     ui.add_space(12.);
